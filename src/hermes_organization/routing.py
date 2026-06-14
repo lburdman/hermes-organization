@@ -73,6 +73,9 @@ class ProviderRegistry:
         except KeyError as exc:
             raise RegistryError(f"Unknown provider: {provider_id}") from exc
 
+    def enabled(self) -> dict[str, ProviderRecord]:
+        return {pid: record for pid, record in self.providers.items() if record.enabled}
+
 
 class ModelRegistry:
     def __init__(self, path: Path | None = None):
@@ -96,6 +99,9 @@ class ModelRegistry:
             return self.model_classes[model_class]
         except KeyError as exc:
             raise RegistryError(f"Unknown model class: {model_class}") from exc
+
+    def enabled(self) -> dict[str, ModelRecord]:
+        return {model_class: record for model_class, record in self.model_classes.items() if record.enabled}
 
 
 class DeterministicRouter:
@@ -125,6 +131,20 @@ class DeterministicRouter:
             fallback_provider_id=fallback_provider_id if not provider.enabled else None,
             reason=reason,
         )
+
+    def explain(self, workflow_id: str, task_type: str, complexity: str, risk: str, budget_tier: str) -> dict[str, Any]:
+        decision = self.route(workflow_id, task_type, complexity, risk, budget_tier)
+        return {
+            "requested": {
+                "workflow_id": workflow_id,
+                "task_type": task_type,
+                "complexity": complexity,
+                "risk": risk,
+                "budget_tier": budget_tier,
+            },
+            "decision": decision.to_dict(),
+            "explanation": decision.reason,
+        }
 
     def _fallback_provider_id(self, provider_id: str) -> str | None:
         if provider_id == "openai":

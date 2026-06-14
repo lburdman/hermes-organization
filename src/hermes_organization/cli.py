@@ -62,6 +62,38 @@ def route_show(workflow: str = typer.Option(..., "--workflow"), task_type: str =
     console.print_json(data=decision.to_dict())
 
 
+@route_app.command("decide")
+def route_decide(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
+    console.print_json(data=DeterministicRouter().route(workflow, task_type, complexity, risk, budget).to_dict())
+
+
+@route_app.command("explain")
+def route_explain(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
+    console.print_json(data=DeterministicRouter().explain(workflow, task_type, complexity, risk, budget))
+
+
+@route_app.command("providers")
+def route_providers() -> None:
+    registry = ProviderRegistry()
+    table = Table(title="Providers")
+    for column in ["ID", "Enabled", "Status", "Managed by", "Purpose"]:
+        table.add_column(column)
+    for pid, record in registry.providers.items():
+        table.add_row(pid, str(record.enabled), record.status, record.managed_by, ", ".join(record.purpose))
+    console.print(table)
+
+
+@route_app.command("models")
+def route_models() -> None:
+    registry = ModelRegistry()
+    table = Table(title="Models")
+    for column in ["Class", "Enabled", "Provider", "Model", "Max tokens", "Task types"]:
+        table.add_column(column)
+    for mid, record in registry.model_classes.items():
+        table.add_row(mid, str(record.enabled), record.provider, record.model, str(record.max_output_tokens), ", ".join(record.allowed_task_types))
+    console.print(table)
+
+
 @route_app.command("registries")
 def route_registries() -> None:
     providers = ProviderRegistry().providers
@@ -82,6 +114,29 @@ def costs_show(workflow: str = typer.Option(..., "--workflow"), task_type: str =
     ledger = CostLedger()
     artifact = RunArtifact.create("run-local", decision.to_dict(), ledger.record(decision, prompt_tokens, completion_tokens))
     console.print_json(data=artifact.to_dict())
+
+
+@costs_app.command("summary")
+def costs_summary(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget"), prompt_tokens: int = typer.Option(0, "--prompt-tokens"), completion_tokens: int = typer.Option(0, "--completion-tokens")) -> None:
+    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
+    ledger = CostLedger()
+    record = ledger.record(decision, prompt_tokens, completion_tokens)
+    table = Table(title="Cost Summary")
+    for column in ["Field", "Value"]:
+        table.add_column(column)
+    for field, value in [
+        ("workflow", decision.workflow_id),
+        ("model_class", decision.model_class),
+        ("provider", decision.provider_id),
+        ("budget_tier", decision.budget_tier),
+        ("prompt_tokens", str(record["prompt_tokens"])),
+        ("completion_tokens", str(record["completion_tokens"])),
+        ("total_tokens", str(record["total_tokens"])),
+        ("unit_cost", str(record["unit_cost"])),
+        ("estimated_cost", str(record["cost"])),
+    ]:
+        table.add_row(field, value)
+    console.print(table)
 
 
 @spec_app.command("create")
