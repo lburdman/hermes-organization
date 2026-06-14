@@ -1,0 +1,25 @@
+Phase 4C acceptance evidence
+
+Request file: /tmp/hermes-route-request.yaml
+Run ID: run-66bf9fa4d938
+Run path: runtime/runs/run-66bf9fa4d938
+
+Observed CLI outputs:
+- `hermes-org route decide --request-file /tmp/hermes-route-request.yaml --json` succeeded and returned valid JSON.
+- `hermes-org route explain run-66bf9fa4d938 --json` succeeded and returned valid JSON.
+- `hermes-org costs show run-66bf9fa4d938 --json` succeeded and returned valid JSON.
+- `hermes-org costs summary --json` succeeded and returned valid JSON.
+
+Artifact assertions:
+- request.json exists
+- routing-decision.json exists
+- costs.json exists
+- events.jsonl exists
+- provider_called is false
+- execution_status is not_started
+- actual_cost_usd is null
+
+Notes:
+- OpenRouter remained disabled.
+- No provider API call was made.
+- Unknown pricing was preserved as null.

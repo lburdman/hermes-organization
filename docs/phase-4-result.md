@@ -1,7 +1,11 @@
 # Phase 4 Result
 
-Phase 4 adds deterministic routing and budget-aware cost reporting to the Hermes Organization CLI.
+Phase 4 implements deterministic routing, persisted run artifacts, run explanation, and cost aggregation without calling model providers.
 
-Phase 4B extends that surface with routing discovery/decision/explanation commands, a cost summary view, and traceability documentation.
+Phase 4C closes the CLI semantics gap by making `route decide`, `route explain`, `costs show`, and `costs summary` operate on persisted run data.
 
-Artifacts and validation are now supported without any provider API calls or OpenRouter enablement.
+Key constraints preserved:
+- OpenRouter remains disabled.
+- No provider API calls are made during routing.
+- Unknown pricing is kept unknown rather than converted to zero.
+- The working deterministic router remains unchanged in design.

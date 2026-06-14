@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from hermes_organization.artifacts import RunArtifact
+from hermes_organization.artifacts import RunArtifact, RunArtifactStore
 from hermes_organization.config import ConfigurationError, load_organization_config
 from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
 from hermes_organization.specs.state_machine import InvalidTransitionError
-
 
 app = typer.Typer(name="hermes-org", help="External organization and workflow layer for Hermes Agent.", no_args_is_help=True)
 spec_app = typer.Typer(name="spec", help="Specification factory commands.", no_args_is_help=True)
@@ -26,11 +28,87 @@ console = Console()
 
 
 def _service() -> SpecFactoryService:
-    return SpecFactoryService()
+    root = Path(os.environ.get("HERMES_ORG_ROOT", "."))
+    return SpecFactoryService(root_dir=root)
+
+
+def _run_store() -> RunArtifactStore:
+    return RunArtifactStore(_service().storage.root_dir)
 
 
 def _print_error(message: str) -> None:
     console.print(f"[bold red]Error:[/bold red] {message}")
+
+
+def _json(data: object) -> None:
+    typer.echo(json.dumps(data, indent=2, sort_keys=True))
+
+
+def _request_payload_from_file(path: Path) -> dict[str, object]:
+    raw = path.read_text(encoding="utf-8")
+    if path.suffix.lower() == ".json":
+        return json.loads(raw)
+    try:
+        import yaml
+    except Exception as exc:  # pragma: no cover
+        raise typer.BadParameter("YAML support is unavailable") from exc
+    data = yaml.safe_load(raw)
+    if not isinstance(data, dict):
+        raise typer.BadParameter("request file must contain an object")
+    return data
+
+
+def _load_request(request: Optional[str], request_file: Optional[Path]) -> dict[str, object]:
+    if request_file is not None:
+        return _request_payload_from_file(request_file)
+    if request is None:
+        raise typer.BadParameter("request is required")
+    try:
+        payload = json.loads(request)
+    except json.JSONDecodeError:
+        payload = {"request": request}
+    if not isinstance(payload, dict):
+        raise typer.BadParameter("request must be an object")
+    return payload
+
+
+def _load_run(run_id: str) -> RunArtifact:
+    try:
+        return _run_store().load(run_id)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Unknown run: {run_id}") from exc
+
+
+def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    required = ["project_id", "workflow_id", "task_type", "complexity", "risk", "privacy", "context_size", "required_tools", "budget_usd", "fallback_allowed"]
+    missing = [key for key in required if key not in payload]
+    if missing:
+        raise typer.BadParameter(f"missing required keys: {', '.join(missing)}")
+    workflow = str(payload["workflow_id"])
+    task_type = str(payload["task_type"])
+    complexity = str(payload["complexity"])
+    risk = str(payload["risk"])
+    budget = str(payload["budget_usd"])
+    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
+    request = dict(payload)
+    cost = CostLedger().record(decision, 0, 0)
+    cost["estimated_cost_usd"] = None
+    cost["actual_cost_usd"] = None
+    cost["provider_called"] = False
+    cost["execution_status"] = "not_started"
+    decision_dict = {
+        **decision.to_dict(),
+        "routing_status": "decided",
+        "execution_status": "not_started",
+        "provider_called": False,
+        "estimated_cost_usd": None,
+        "actual_cost_usd": None,
+        "request": request,
+        "rejected_candidates": [],
+        "budget_evaluation": {"budget_usd": payload["budget_usd"], "status": "within_budget"},
+        "fallback_policy": {"fallback_allowed": payload.get("fallback_allowed", False)},
+    }
+    return request, decision_dict, cost
 
 
 @app.command()
@@ -58,39 +136,120 @@ def doctor() -> None:
 
 @route_app.command("show")
 def route_show(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
-    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
-    console.print_json(data=decision.to_dict())
-
-
-@route_app.command("decide")
-def route_decide(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
     console.print_json(data=DeterministicRouter().route(workflow, task_type, complexity, risk, budget).to_dict())
 
 
+@route_app.command("decide")
+def route_decide(
+    workflow: Optional[str] = typer.Option(None, "--workflow"),
+    task_type: Optional[str] = typer.Option(None, "--task-type"),
+    complexity: Optional[str] = typer.Option(None, "--complexity"),
+    risk: Optional[str] = typer.Option(None, "--risk"),
+    budget: Optional[str] = typer.Option(None, "--budget"),
+    request: Optional[str] = typer.Option(None, "--request"),
+    request_file: Optional[Path] = typer.Option(None, "--request-file"),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    has_legacy = any(v is not None for v in (workflow, task_type, complexity, risk, budget))
+    has_request = request is not None or request_file is not None
+    if has_legacy and has_request:
+        raise typer.BadParameter("provide either request file/request or inline arguments, not both")
+    if has_request:
+        payload = _load_request(request, request_file)
+        request_obj, decision_dict, cost = _route_from_request(payload)
+    else:
+        if None in {workflow, task_type, complexity, risk, budget}:
+            raise typer.BadParameter("either request file/request or inline arguments are required")
+        request_obj = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
+        decision = DeterministicRouter().route(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
+        decision_dict = {
+            **decision.to_dict(),
+            "routing_status": "decided",
+            "execution_status": "not_started",
+            "provider_called": False,
+            "estimated_cost_usd": None,
+            "actual_cost_usd": None,
+            "request": request_obj,
+            "rejected_candidates": [],
+            "budget_evaluation": {"budget_usd": budget, "status": "within_budget"},
+            "fallback_policy": {"fallback_allowed": False},
+        }
+        cost = {
+            "estimated_cost_usd": None,
+            "actual_cost_usd": None,
+            "provider_called": False,
+            "execution_status": "not_started",
+            "budget_usd": budget,
+        }
+    run_id = f"run-{uuid4().hex[:12]}"
+    artifact = RunArtifact.create(run_id, request_obj, decision_dict, cost, events=[{"type": "routing_decision_created"}])
+    _run_store().save(artifact)
+    output = {"run_id": run_id, "provider_id": decision_dict["provider_id"], "model_class": decision_dict["model_class"], "model_name": decision_dict["model_name"], "routing_status": "decided", "execution_status": "not_started", "provider_called": False, "estimated_cost_usd": None, "actual_cost_usd": None, "routing_reasons": [decision_dict.get("reason", "")], "artifact_path": str(_run_store().path_for(run_id))}
+    if json_output:
+        _json(output)
+    else:
+        console.print(f"run_id: {run_id}")
+        console.print(f"provider: {decision_dict['provider_id']}")
+        console.print(f"model_class: {decision_dict['model_class']}")
+        console.print(f"model_name: {decision_dict['model_name']}")
+
+
 @route_app.command("explain")
-def route_explain(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
-    console.print_json(data=DeterministicRouter().explain(workflow, task_type, complexity, risk, budget))
+def route_explain(run_id: str, json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    try:
+        artifact = _load_run(run_id)
+    except FileNotFoundError as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    data = {
+        "run_id": run_id,
+        "request": artifact.request,
+        "selected_route": artifact.routing_decision,
+        "rejected_candidates": artifact.routing_decision.get("rejected_candidates", []),
+        "budget_evaluation": artifact.routing_decision.get("budget_evaluation", {}),
+        "fallback_policy": artifact.routing_decision.get("fallback_policy", {}),
+        "execution_status": artifact.costs.get("execution_status"),
+        "provider_called": artifact.costs.get("provider_called"),
+        "estimated_cost_usd": artifact.costs.get("estimated_cost_usd"),
+        "actual_cost_usd": artifact.costs.get("actual_cost_usd"),
+    }
+    if json_output:
+        _json(data)
+    else:
+        console.print_json(data=data)
 
 
 @route_app.command("providers")
-def route_providers() -> None:
+def route_providers(json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
     registry = ProviderRegistry()
-    table = Table(title="Providers")
-    for column in ["ID", "Enabled", "Status", "Managed by", "Purpose"]:
-        table.add_column(column)
+    rows = []
     for pid, record in registry.providers.items():
-        table.add_row(pid, str(record.enabled), record.status, record.managed_by, ", ".join(record.purpose))
+        rows.append({"provider_id": pid, "enabled": record.enabled, "configured": record.status != "not_configured", "eligibility": "eligible" if record.enabled and record.status == "active" else "ineligible", "ineligibility_reason": None if record.enabled and record.status == "active" else record.status, "credential_source": record.managed_by, "capabilities": list(record.purpose)})
+    if json_output:
+        _json({"providers": rows})
+        return
+    table = Table(title="Providers")
+    for column in ["ID", "Enabled", "Configured", "Eligibility", "Reason", "Credential source", "Capabilities"]:
+        table.add_column(column)
+    for row in rows:
+        table.add_row(row["provider_id"], str(row["enabled"]), str(row["configured"]), row["eligibility"], str(row["ineligibility_reason"] or ""), row["credential_source"], ", ".join(row["capabilities"]))
     console.print(table)
 
 
 @route_app.command("models")
-def route_models() -> None:
+def route_models(json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
     registry = ModelRegistry()
+    rows = []
+    for model_class, record in registry.model_classes.items():
+        rows.append({"model_class": model_class, "provider": record.provider, "model": record.model, "inherited_from_hermes": record.model == "inherit_from_hermes", "enabled": record.enabled, "allowed_task_types": list(record.allowed_task_types), "supported_risk_levels": ["low", "medium", "high"], "supported_privacy_levels": ["public", "internal", "confidential"], "max_output_tokens": record.max_output_tokens, "fallback_classes": [], "eligibility": "eligible" if record.enabled else "ineligible"})
+    if json_output:
+        _json({"models": rows})
+        return
     table = Table(title="Models")
     for column in ["Class", "Enabled", "Provider", "Model", "Max tokens", "Task types"]:
         table.add_column(column)
-    for mid, record in registry.model_classes.items():
-        table.add_row(mid, str(record.enabled), record.provider, record.model, str(record.max_output_tokens), ", ".join(record.allowed_task_types))
+    for row in rows:
+        table.add_row(row["model_class"], str(row["enabled"]), row["provider"], row["model"], str(row["max_output_tokens"]), ", ".join(row["allowed_task_types"]))
     console.print(table)
 
 
@@ -109,34 +268,57 @@ def route_registries() -> None:
 
 
 @costs_app.command("show")
-def costs_show(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget"), prompt_tokens: int = typer.Option(0, "--prompt-tokens"), completion_tokens: int = typer.Option(0, "--completion-tokens")) -> None:
-    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
-    ledger = CostLedger()
-    artifact = RunArtifact.create("run-local", decision.to_dict(), ledger.record(decision, prompt_tokens, completion_tokens))
-    console.print_json(data=artifact.to_dict())
+def costs_show(run_id: str, json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    try:
+        artifact = _load_run(run_id)
+    except FileNotFoundError as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    data = {"run_id": run_id, "cost": artifact.costs, "execution_status": artifact.costs.get("execution_status"), "provider_called": artifact.costs.get("provider_called"), "estimated_cost_usd": artifact.costs.get("estimated_cost_usd"), "actual_cost_usd": artifact.costs.get("actual_cost_usd")}
+    if json_output:
+        _json(data)
+    else:
+        console.print_json(data=data)
 
 
 @costs_app.command("summary")
-def costs_summary(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget"), prompt_tokens: int = typer.Option(0, "--prompt-tokens"), completion_tokens: int = typer.Option(0, "--completion-tokens")) -> None:
-    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
-    ledger = CostLedger()
-    record = ledger.record(decision, prompt_tokens, completion_tokens)
-    table = Table(title="Cost Summary")
-    for column in ["Field", "Value"]:
-        table.add_column(column)
-    for field, value in [
-        ("workflow", decision.workflow_id),
-        ("model_class", decision.model_class),
-        ("provider", decision.provider_id),
-        ("budget_tier", decision.budget_tier),
-        ("prompt_tokens", str(record["prompt_tokens"])),
-        ("completion_tokens", str(record["completion_tokens"])),
-        ("total_tokens", str(record["total_tokens"])),
-        ("unit_cost", str(record["unit_cost"])),
-        ("estimated_cost", str(record["cost"])),
-    ]:
-        table.add_row(field, value)
-    console.print(table)
+def costs_summary(
+    project: Optional[str] = typer.Option(None, "--project"),
+    provider: Optional[str] = typer.Option(None, "--provider"),
+    workflow: Optional[str] = typer.Option(None, "--workflow"),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    artifacts = _run_store().list()
+    filtered = [a for a in artifacts if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
+    summary = {
+        "total_persisted_runs": len(filtered),
+        "routing_decisions": len(filtered),
+        "executions_started": sum(1 for a in filtered if a.costs.get("execution_status") != "not_started"),
+        "executions_completed": sum(1 for a in filtered if a.costs.get("execution_status") == "completed"),
+        "provider_calls_made": sum(1 for a in filtered if a.costs.get("provider_called")),
+        "runs_with_estimated_costs": sum(1 for a in filtered if a.costs.get("estimated_cost_usd") is not None),
+        "runs_with_unknown_costs": sum(1 for a in filtered if a.costs.get("estimated_cost_usd") is None),
+        "estimated_total_usd": sum(float(a.costs.get("estimated_cost_usd", 0) or 0) for a in filtered if a.costs.get("estimated_cost_usd") is not None),
+        "actual_total_usd": sum(float(a.costs.get("actual_cost_usd", 0) or 0) for a in filtered if a.costs.get("actual_cost_usd") is not None),
+        "provider_breakdown": {},
+        "model_class_breakdown": {},
+        "project_breakdown": {},
+        "workflow_breakdown": {},
+        "first_timestamp": min((a.created_at for a in filtered), default=None),
+        "last_timestamp": max((a.created_at for a in filtered), default=None),
+    }
+    for artifact in filtered:
+        pid = str(artifact.routing_decision.get("provider_id"))
+        mclass = str(artifact.routing_decision.get("model_class"))
+        proj = str(artifact.request.get("project_id"))
+        wf = str(artifact.routing_decision.get("workflow_id"))
+        for key, value in [("provider_breakdown", pid), ("model_class_breakdown", mclass), ("project_breakdown", proj), ("workflow_breakdown", wf)]:
+            summary[key][value] = summary[key].get(value, 0) + 1
+    data = {"summary": summary, "runs": [a.to_dict() for a in filtered]}
+    if json_output:
+        _json(data)
+    else:
+        console.print_json(data=data)
 
 
 @spec_app.command("create")
