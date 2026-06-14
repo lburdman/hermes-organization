@@ -1,0 +1,4 @@
+{"state": "draft", "at": "2026-06-14T00:25:55.990601+00:00", "actor": "human", "note": "created"}
+{"state": "researching", "at": "2026-06-14T00:26:23.817760+00:00", "actor": "human", "note": "Begin research phase"}
+{"state": "under_review", "at": "2026-06-14T00:26:25.009004+00:00", "actor": "human", "note": "Research reviewed"}
+{"state": "ready_for_approval", "at": "2026-06-14T00:26:30.233360+00:00", "actor": "human", "note": "Spec is ready for human approval"}

@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from hermes_organization import cli as cli_module
+from hermes_organization.specs.service import SpecFactoryService
+
+runner = CliRunner()
+
+
+def _service(tmp_path: Path) -> SpecFactoryService:
+    return SpecFactoryService(root_dir=tmp_path)
+
+
+def test_cli_create_inline_request(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    result = runner.invoke(
+        cli_module.app,
+        ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"],
+    )
+    assert result.exit_code == 0
+    assert "SPEC-" in result.stdout
+
+
+def test_cli_create_request_file(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    request_file = tmp_path / "request.md"
+    request_file.write_text("Build router from file", encoding="utf-8")
+    result = runner.invoke(
+        cli_module.app,
+        ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request-file", str(request_file)],
+    )
+    assert result.exit_code == 0
+
+
+def test_cli_create_rejects_missing_request(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    result = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router"])
+    assert result.exit_code != 0
+
+
+def test_cli_rejects_both_request_options(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    request_file = tmp_path / "request.md"
+    request_file.write_text("Request", encoding="utf-8")
+    result = runner.invoke(
+        cli_module.app,
+        ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "x", "--request-file", str(request_file)],
+    )
+    assert result.exit_code != 0
+
+
+def test_cli_list_show_validate_and_transition(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"])
+    spec_id = created.stdout.strip().splitlines()[-1]
+    list_result = runner.invoke(cli_module.app, ["spec", "list", "--project", "hermes-organization"])
+    assert "Model router" in list_result.stdout
+    show_result = runner.invoke(cli_module.app, ["spec", "show", spec_id])
+    assert "validation" in show_result.stdout
+    validate_result = runner.invoke(cli_module.app, ["spec", "validate", spec_id])
+    assert validate_result.exit_code == 0
+    transition_result = runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "researching"])
+    assert transition_result.exit_code == 0
+
+
+def test_cli_rejects_invalid_transition(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"])
+    spec_id = created.stdout.strip().splitlines()[-1]
+    result = runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "approved"])
+    assert result.exit_code != 0
+
+
+def test_cli_approve_requires_ready_state(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"])
+    spec_id = created.stdout.strip().splitlines()[-1]
+    result = runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--approver", "Lucas Burdman"])
+    assert result.exit_code != 0
+
+
+def test_cli_reject_unknown_project(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    result = runner.invoke(cli_module.app, ["spec", "create", "--project", "unknown", "--title", "x", "--request", "y"])
+    assert result.exit_code != 0
+
+
+def test_cli_reject_unknown_spec(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    result = runner.invoke(cli_module.app, ["spec", "show", "SPEC-20260613-001-missing"])
+    assert result.exit_code != 0

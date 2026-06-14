@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spec Metadata",
+  "type": "object",
+  "required": [
+    "spec_id",
+    "project_id",
+    "title",
+    "slug",
+    "workflow",
+    "workflow_version",
+    "status",
+    "created_at",
+    "updated_at",
+    "created_by",
+    "request_source",
+    "model_class",
+    "permission_profile",
+    "approval_required",
+    "requirements",
+    "open_questions",
+    "artifacts"
+  ],
+  "properties": {
+    "spec_id": {"type": "string", "pattern": "^SPEC-\\d{8}-\\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "project_id": {"type": "string", "minLength": 1},
+    "title": {"type": "string", "minLength": 1},
+    "slug": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "workflow": {"type": "string", "const": "spec_factory"},
+    "workflow_version": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["draft", "researching", "under_review", "changes_requested", "ready_for_approval", "approved", "rejected", "superseded"]},
+    "created_at": {"type": "string"},
+    "updated_at": {"type": "string"},
+    "created_by": {"type": "string"},
+    "request_source": {"type": "string"},
+    "request": {"type": "string"},
+    "model_class": {"type": "string"},
+    "permission_profile": {"type": "string"},
+    "approval_required": {"type": "boolean"},
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "priority", "type", "status", "acceptance_criteria"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^REQ-\\d{3}$"},
+          "title": {"type": "string"},
+          "priority": {"type": "string", "enum": ["must", "should", "could", "wont"]},
+          "type": {"type": "string", "enum": ["functional", "non_functional", "security", "operational", "research"]},
+          "status": {"type": "string"},
+          "acceptance_criteria": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "text"],
+              "properties": {
+                "id": {"type": "string", "pattern": "^AC-\\d{3}$"},
+                "text": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "open_questions": {"type": "array", "items": {"type": "string"}},
+    "artifacts": {"type": "object", "additionalProperties": {"type": "string"}},
+    "approval": {"type": ["object", "null"]},
+    "rejection": {"type": ["object", "null"]},
+    "history_path": {"type": ["string", "null"]}
+  }
+}

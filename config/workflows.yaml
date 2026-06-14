@@ -7,13 +7,38 @@ workflows:
     status: implemented
     model_class: routine
     permission_profile: read_only
+    required_artifacts:
+      - doctor
+    supported_states:
+      - implemented
+    human_approval_required: false
 
   spec_factory:
     version: 0.1.0
-    enabled: false
-    status: planned
+    enabled: true
+    status: implemented
     model_class: general_strong
     permission_profile: spec_author
+    required_artifacts:
+      - metadata.yaml
+      - brief.md
+      - research.md
+      - spec.md
+      - decisions.md
+      - acceptance.md
+      - plan.md
+      - tasks.md
+      - validation.json
+    supported_states:
+      - draft
+      - researching
+      - under_review
+      - changes_requested
+      - ready_for_approval
+      - approved
+      - rejected
+      - superseded
+    human_approval_required: true
 
   spec_executor:
     version: 0.1.0

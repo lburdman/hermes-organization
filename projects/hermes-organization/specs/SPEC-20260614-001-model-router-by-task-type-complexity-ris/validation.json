@@ -1,0 +1,21 @@
+{
+  "valid": true,
+  "validated_at": "2026-06-14T00:26:35.303300+00:00",
+  "spec_id": "SPEC-20260614-001-model-router-by-task-type-complexity-ris",
+  "errors": [],
+  "warnings": [],
+  "checks": [
+    {
+      "name": "schema",
+      "passed": true
+    },
+    {
+      "name": "required_files",
+      "passed": true
+    },
+    {
+      "name": "history",
+      "passed": true
+    }
+  ]
+}

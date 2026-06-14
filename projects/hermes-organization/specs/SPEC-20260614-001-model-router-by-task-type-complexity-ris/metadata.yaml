@@ -1,0 +1,41 @@
+spec_id: SPEC-20260614-001-model-router-by-task-type-complexity-ris
+project_id: hermes-organization
+title: Model Router by Task Type, Complexity, Risk, Budget and Provider Availability
+slug: model-router-by-task-type-complexity-risk-budget
+workflow: spec_factory
+workflow_version: 0.1.0
+status: ready_for_approval
+created_at: '2026-06-14T00:25:55.990601+00:00'
+updated_at: '2026-06-14T00:26:30.233360+00:00'
+created_by: human
+request_source: inline_request
+model_class: general_strong
+permission_profile: spec_author
+approval_required: true
+requirements:
+- id: REQ-001
+  title: Capture and refine the project request
+  priority: must
+  type: research
+  status: open
+  acceptance_criteria:
+  - id: AC-001
+    text: The informal request is preserved verbatim in the brief and metadata.
+open_questions: []
+artifacts:
+  metadata: metadata.yaml
+  brief: brief.md
+  research: research.md
+  spec: spec.md
+  decisions: decisions.md
+  acceptance: acceptance.md
+  plan: plan.md
+  tasks: tasks.md
+  validation: validation.json
+request: Build a model-routing component for Hermes Organization that selects a model
+  class using task type, complexity, risk, privacy, context size, tool requirements,
+  budget and provider availability. It must log the requested route, selected route,
+  actual provider and model, fallback decisions, estimated cost and execution result.
+  OpenAI is currently the only active provider. OpenRouter is configured but disabled
+  until credits are available. The router must not silently switch providers or models.
+approval: null
