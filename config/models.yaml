@@ -1,0 +1,66 @@
+version: 1
+
+model_classes:
+  general_strong:
+    description: Strong general-purpose model for planning and complex work
+    provider: openai
+    model: inherit_from_hermes
+    enabled: true
+    max_output_tokens: 65536
+    allowed_task_types:
+      - planning
+      - specification
+      - architecture
+      - research
+      - synthesis
+
+  coding_strong:
+    description: Strong model for repository analysis and implementation
+    provider: openai
+    model: inherit_from_hermes
+    enabled: true
+    max_output_tokens: 32768
+    allowed_task_types:
+      - repository_analysis
+      - implementation
+      - debugging
+      - testing
+      - code_review
+
+  reviewer_strong:
+    description: Independent review and adversarial validation
+    provider: openai
+    model: inherit_from_hermes
+    enabled: true
+    max_output_tokens: 32768
+    allowed_task_types:
+      - spec_review
+      - architecture_review
+      - code_review
+      - research_review
+      - validation
+
+  routine:
+    description: Routine low-risk work
+    provider: openai
+    model: inherit_from_hermes
+    enabled: true
+    max_output_tokens: 8192
+    allowed_task_types:
+      - classification
+      - extraction
+      - formatting
+      - summarization
+      - metadata
+
+  long_form:
+    description: Audits, papers and extensive reports
+    provider: openai
+    model: inherit_from_hermes
+    enabled: true
+    max_output_tokens: 65536
+    allowed_task_types:
+      - audit
+      - scientific_writing
+      - long_report
+      - literature_synthesis

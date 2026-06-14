@@ -1,0 +1,30 @@
+version: 1
+
+approval_classes:
+  automatic:
+    description: Low-risk and reversible actions
+    requires_human: false
+
+  reviewed:
+    description: Action requires a separate agent review
+    requires_human: false
+    requires_independent_reviewer: true
+
+  human_required:
+    description: Explicit human approval is required
+    requires_human: true
+
+actions:
+  read_files: automatic
+  web_research: automatic
+  write_specs: automatic
+  modify_project_code: reviewed
+  create_git_commit: reviewed
+  push_git_commit: human_required
+  merge_pull_request: human_required
+  delete_files: human_required
+  send_external_message: human_required
+  modify_financial_record: human_required
+  execute_financial_transaction: human_required
+  change_credentials: human_required
+  change_hermes_core: human_required

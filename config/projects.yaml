@@ -1,0 +1,24 @@
+version: 1
+
+projects:
+  hermes-organization:
+    name: Hermes Organization Layer
+    type: platform
+    status: active
+    repository: /Users/lburdman/Projects/hermes-organization
+    default_team: software
+    default_model_class: coding_strong
+    risk_level: medium
+    monthly_budget_usd: 50
+    approval_policy: software_protected
+
+  thesis-paper:
+    name: Hybrid Classical-Quantum Neural Networks Paper
+    type: research
+    status: planned
+    repository: null
+    default_team: research
+    default_model_class: general_strong
+    risk_level: medium
+    monthly_budget_usd: 100
+    approval_policy: research_standard

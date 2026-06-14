@@ -1,0 +1,45 @@
+version: 1
+
+providers:
+  openai:
+    enabled: true
+    managed_by: hermes
+    status: active
+    purpose:
+      - general
+      - coding
+      - reasoning
+      - research
+    credentials:
+      source: hermes
+      stored_here: false
+
+  openrouter:
+    enabled: false
+    managed_by: hermes
+    status: configured_without_credits
+    purpose:
+      - model_marketplace
+      - low_cost_routing
+      - fallback
+    credentials:
+      source: hermes
+      stored_here: false
+
+  anthropic:
+    enabled: false
+    managed_by: hermes
+    status: not_configured
+    purpose:
+      - architecture
+      - long_document_review
+      - adversarial_review
+
+  gemini:
+    enabled: false
+    managed_by: hermes
+    status: not_configured
+    purpose:
+      - research
+      - long_context
+      - multimodal

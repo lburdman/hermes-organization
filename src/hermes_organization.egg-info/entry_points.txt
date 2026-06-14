@@ -1,0 +1,2 @@
+[console_scripts]
+hermes-org = hermes_organization.cli:app

@@ -1,0 +1,37 @@
+version: 1
+
+workflows:
+  system_diagnostic:
+    version: 0.1.0
+    enabled: true
+    status: implemented
+    model_class: routine
+    permission_profile: read_only
+
+  spec_factory:
+    version: 0.1.0
+    enabled: false
+    status: planned
+    model_class: general_strong
+    permission_profile: spec_author
+
+  spec_executor:
+    version: 0.1.0
+    enabled: false
+    status: planned
+    model_class: coding_strong
+    permission_profile: implementer
+
+  spec_auditor:
+    version: 0.1.0
+    enabled: false
+    status: planned
+    model_class: reviewer_strong
+    permission_profile: reviewer
+
+  thesis_to_paper:
+    version: 0.1.0
+    enabled: false
+    status: planned
+    model_class: long_form
+    permission_profile: spec_author

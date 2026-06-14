@@ -1,0 +1,10 @@
+README.md
+pyproject.toml
+src/hermes_organization/__init__.py
+src/hermes_organization/cli.py
+src/hermes_organization.egg-info/PKG-INFO
+src/hermes_organization.egg-info/SOURCES.txt
+src/hermes_organization.egg-info/dependency_links.txt
+src/hermes_organization.egg-info/entry_points.txt
+src/hermes_organization.egg-info/requires.txt
+src/hermes_organization.egg-info/top_level.txt

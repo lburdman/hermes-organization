@@ -1,0 +1,82 @@
+version: 1
+
+permission_profiles:
+  read_only:
+    filesystem:
+      read: true
+      write: false
+      delete: false
+    git:
+      read: true
+      commit: false
+      push: false
+      reset: false
+    network:
+      web_search: true
+      external_write: false
+    messaging:
+      send: false
+    financial:
+      execute: false
+
+  spec_author:
+    filesystem:
+      read: true
+      write_paths:
+        - briefs/
+        - research/
+        - specs/
+        - decisions/
+        - plans/
+        - acceptance/
+      delete: false
+    git:
+      read: true
+      commit: false
+      push: false
+      reset: false
+    network:
+      web_search: true
+      external_write: false
+    messaging:
+      send: false
+    financial:
+      execute: false
+
+  implementer:
+    filesystem:
+      read: true
+      write_project_files: true
+      delete: approval_required
+    git:
+      read: true
+      commit: true
+      push: approval_required
+      reset: approval_required
+    network:
+      web_search: true
+      external_write: false
+    messaging:
+      send: false
+    financial:
+      execute: false
+
+  reviewer:
+    filesystem:
+      read: true
+      write_paths:
+        - validation/
+        - audit/
+      delete: false
+    git:
+      read: true
+      commit: false
+      push: false
+      reset: false
+    network:
+      web_search: true
+      external_write: false
+    messaging:
+      send: false
+    financial:
+      execute: false

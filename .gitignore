@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+secrets/
+credentials/
+
+# Runtime state
+runtime/runs/*
+runtime/logs/*
+runtime/state/*
+!runtime/runs/.gitkeep
+!runtime/logs/.gitkeep
+!runtime/state/.gitkeep
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
