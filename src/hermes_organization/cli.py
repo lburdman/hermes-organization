@@ -7,19 +7,20 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from hermes_organization.artifacts import RunArtifact
 from hermes_organization.config import ConfigurationError, load_organization_config
+from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
 from hermes_organization.specs.state_machine import InvalidTransitionError
 
 
-app = typer.Typer(
-    name="hermes-org",
-    help="External organization and workflow layer for Hermes Agent.",
-    no_args_is_help=True,
-)
-
+app = typer.Typer(name="hermes-org", help="External organization and workflow layer for Hermes Agent.", no_args_is_help=True)
 spec_app = typer.Typer(name="spec", help="Specification factory commands.", no_args_is_help=True)
+route_app = typer.Typer(name="route", help="Routing commands.", no_args_is_help=True)
+costs_app = typer.Typer(name="costs", help="Cost ledger commands.", no_args_is_help=True)
 app.add_typer(spec_app, name="spec")
+app.add_typer(route_app, name="route")
+app.add_typer(costs_app, name="costs")
 
 console = Console()
 
@@ -34,79 +35,57 @@ def _print_error(message: str) -> None:
 
 @app.command()
 def doctor() -> None:
-    """Validate configuration and display the organization state."""
     try:
         config = load_organization_config()
     except ConfigurationError as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
-
     table = Table(title="Hermes Organization Doctor")
     table.add_column("Area")
     table.add_column("Count")
     table.add_column("Status")
-
-    providers = config["providers"].get("providers", {})
-    models = config["models"].get("model_classes", {})
-    projects = config["projects"].get("projects", {})
-    workflows = config["workflows"].get("workflows", {})
-    permissions = config["permissions"].get("permission_profiles", {})
-    approvals = config["approvals"].get("approval_classes", {})
-
     for name, values in [
-        ("Providers", providers),
-        ("Model classes", models),
-        ("Projects", projects),
-        ("Workflows", workflows),
-        ("Permission profiles", permissions),
-        ("Approval classes", approvals),
+        ("Providers", config["providers"].get("providers", {})),
+        ("Model classes", config["models"].get("model_classes", {})),
+        ("Projects", config["projects"].get("projects", {})),
+        ("Workflows", config["workflows"].get("workflows", {})),
+        ("Permission profiles", config["permissions"].get("permission_profiles", {})),
+        ("Approval classes", config["approvals"].get("approval_classes", {})),
     ]:
         table.add_row(name, str(len(values)), "PASS" if values else "EMPTY")
-
     console.print(table)
-    console.print("[bold green]Configuration loaded successfully.[/bold green]")
 
 
-@app.command("list-projects")
-def list_projects() -> None:
-    try:
-        config = load_organization_config()
-    except ConfigurationError as exc:
-        _print_error(str(exc))
-        raise typer.Exit(code=1) from exc
-    projects = config["projects"].get("projects", {})
-    table = Table(title="Registered Projects")
-    for column in ["ID", "Name", "Type", "Status", "Default team"]:
+@route_app.command("show")
+def route_show(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
+    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
+    console.print_json(data=decision.to_dict())
+
+
+@route_app.command("registries")
+def route_registries() -> None:
+    providers = ProviderRegistry().providers
+    models = ModelRegistry().model_classes
+    table = Table(title="Registries")
+    for column in ["Type", "ID", "Enabled", "Provider / Status"]:
         table.add_column(column)
-    for project_id, project in projects.items():
-        table.add_row(project_id, str(project.get("name", "")), str(project.get("type", "")), str(project.get("status", "")), str(project.get("default_team", "")))
+    for pid, record in providers.items():
+        table.add_row("provider", pid, str(record.enabled), record.status)
+    for mid, record in models.items():
+        table.add_row("model", mid, str(record.enabled), f"{record.provider}:{record.model}")
     console.print(table)
 
 
-@app.command("list-workflows")
-def list_workflows() -> None:
-    try:
-        config = load_organization_config()
-    except ConfigurationError as exc:
-        _print_error(str(exc))
-        raise typer.Exit(code=1) from exc
-    workflows = config["workflows"].get("workflows", {})
-    table = Table(title="Registered Workflows")
-    for column in ["ID", "Version", "Status", "Enabled", "Model class"]:
-        table.add_column(column)
-    for workflow_id, workflow in workflows.items():
-        table.add_row(workflow_id, str(workflow.get("version", "")), str(workflow.get("status", "")), str(workflow.get("enabled", False)), str(workflow.get("model_class", "")))
-    console.print(table)
+@costs_app.command("show")
+def costs_show(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget"), prompt_tokens: int = typer.Option(0, "--prompt-tokens"), completion_tokens: int = typer.Option(0, "--completion-tokens")) -> None:
+    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
+    ledger = CostLedger()
+    artifact = RunArtifact.create("run-local", decision.to_dict(), ledger.record(decision, prompt_tokens, completion_tokens))
+    console.print_json(data=artifact.to_dict())
 
 
 @spec_app.command("create")
-def spec_create(
-    project: str = typer.Option(..., "--project"),
-    title: str = typer.Option(..., "--title"),
-    request: Optional[str] = typer.Option(None, "--request"),
-    request_file: Optional[Path] = typer.Option(None, "--request-file"),
-    created_by: str = typer.Option("human", "--created-by"),
-) -> None:
+def spec_create(project: str = typer.Option(..., "--project"), title: str = typer.Option(..., "--title"), request: Optional[str] = typer.Option(None, "--request"), request_file: Optional[Path] = typer.Option(None, "--request-file"), created_by: str = typer.Option("human", "--created-by")) -> None:
     if (request is None and request_file is None) or (request is not None and request_file is not None):
         raise typer.BadParameter("exactly one of --request or --request-file is required")
     if request_file is not None:
@@ -154,15 +133,8 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
     table = Table(title=f"Specification {spec_id}")
     for column in ["Field", "Value"]:
         table.add_column(column)
-    table.add_row("project", metadata["project_id"])
-    table.add_row("title", metadata["title"])
-    table.add_row("status", metadata["status"])
-    table.add_row("path", str(spec_dir.resolve()))
-    table.add_row("created", metadata["created_at"])
-    table.add_row("updated", metadata["updated_at"])
-    table.add_row("requirements", str(len(metadata.get("requirements", []))))
-    table.add_row("open questions", str(len(metadata.get("open_questions", []))))
-    table.add_row("validation", "valid" if validation.valid else "invalid")
+    for field, value in [("project", metadata["project_id"]), ("title", metadata["title"]), ("status", metadata["status"]), ("path", str(spec_dir.resolve())), ("created", metadata["created_at"]), ("updated", metadata["updated_at"]), ("requirements", str(len(metadata.get("requirements", [])))), ("open questions", str(len(metadata.get("open_questions", [])))), ("validation", "valid" if validation.valid else "invalid")]:
+        table.add_row(field, value)
     console.print(table)
 
 
@@ -227,8 +199,7 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), n
 @spec_app.command("path")
 def spec_path(spec_id: str, project: Optional[str] = typer.Option(None, "--project")) -> None:
     service = _service()
-    spec_dir = _find_spec_dir(service, spec_id, project)
-    typer.echo(str(spec_dir.resolve()))
+    typer.echo(str(_find_spec_dir(service, spec_id, project).resolve()))
 
 
 def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[str]) -> Path:

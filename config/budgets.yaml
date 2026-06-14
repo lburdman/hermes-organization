@@ -1,0 +1,12 @@
+version: 1
+
+budgets:
+  low:
+    unit_cost: 0.0001
+    max_monthly_usd: 25
+  medium:
+    unit_cost: 0.0003
+    max_monthly_usd: 100
+  high:
+    unit_cost: 0.001
+    max_monthly_usd: 500
