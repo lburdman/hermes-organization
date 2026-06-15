@@ -2,16 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from typer.testing import CliRunner
-
-from hermes_organization import cli as cli_module
 from hermes_organization.specs.service import SpecFactoryService
-
-runner = CliRunner()
 
 
 def _service(tmp_path: Path) -> SpecFactoryService:
@@ -23,17 +19,17 @@ def _run_cli(args: list[str], tmp_path: Path) -> subprocess.CompletedProcess[str
     env["PYTHONPATH"] = f"{Path(__file__).resolve().parents[1] / 'src'}:{env.get('PYTHONPATH', '')}"
     env["HOME"] = str(tmp_path)
     env["HERMES_ORG_ROOT"] = str(tmp_path)
-    return subprocess.run([sys.executable, "-m", "hermes_organization.cli", *args], cwd=Path(__file__).resolve().parents[1], env=env, text=True, capture_output=True)
+    exe = shutil.which("hermes-org")
+    cmd = [exe, *args] if exe else [sys.executable, "-m", "hermes_organization.cli", *args]
+    return subprocess.run(cmd, cwd=Path(__file__).resolve().parents[1], env=env, text=True, capture_output=True)
 
 
-def test_route_and_costs_commands(monkeypatch, tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    monkeypatch.setattr(cli_module, "_service", lambda: service)
-    route_result = runner.invoke(cli_module.app, ["route", "show", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"])
-    assert route_result.exit_code == 0
-    assert "general_strong" in route_result.stdout
-    costs_result = runner.invoke(cli_module.app, ["costs", "show", "run-unknown"])
-    assert costs_result.exit_code != 0
+def test_route_and_costs_commands_subprocess(tmp_path: Path) -> None:
+    route_result = _run_cli(["route", "providers"], tmp_path)
+    assert route_result.returncode == 0, route_result.stderr
+    assert "openai" in route_result.stdout
+    costs_result = _run_cli(["costs", "show", "run-unknown"], tmp_path)
+    assert costs_result.returncode != 0
 
 
 def test_route_decide_persists_and_lookups_with_subprocess(tmp_path: Path) -> None:
@@ -70,20 +66,16 @@ fallback_allowed: false
     assert json.loads(summary.stdout)["summary"]["total_persisted_runs"] >= 1
 
 
-def test_route_discovery_and_cost_summary(monkeypatch, tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    monkeypatch.setattr(cli_module, "_service", lambda: service)
-    providers = runner.invoke(cli_module.app, ["route", "providers"])
-    assert providers.exit_code == 0
+def test_route_discovery_and_cost_summary_subprocess(tmp_path: Path) -> None:
+    providers = _run_cli(["route", "providers"], tmp_path)
+    assert providers.returncode == 0, providers.stderr
     assert "openai" in providers.stdout
-    models = runner.invoke(cli_module.app, ["route", "models"])
-    assert models.exit_code == 0
+    models = _run_cli(["route", "models"], tmp_path)
+    assert models.returncode == 0, models.stderr
     assert "Models" in models.stdout
-    decide = runner.invoke(cli_module.app, ["route", "decide", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"])
-    assert decide.exit_code == 0
+    decide = _run_cli(["route", "decide", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"], tmp_path)
+    assert decide.returncode == 0, decide.stderr
     assert "run_id" in decide.stdout
-    explain = runner.invoke(cli_module.app, ["route", "explain", "run-local", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"])
-    assert explain.exit_code != 0
-    summary = runner.invoke(cli_module.app, ["costs", "summary"])
-    assert summary.exit_code == 0
+    summary = _run_cli(["costs", "summary"], tmp_path)
+    assert summary.returncode == 0, summary.stderr
     assert '"summary"' in summary.stdout

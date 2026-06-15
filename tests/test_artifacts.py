@@ -29,5 +29,6 @@ def test_run_artifact_store_round_trip(tmp_path) -> None:
     assert (run_dir / "costs.json").exists()
     assert (run_dir / "events.jsonl").exists()
     loaded = store.load("run-1")
+    assert loaded.created_at == artifact.created_at
     assert loaded.request["project_id"] == "hermes-organization"
     assert loaded.routing_decision["provider_id"] == "openai"

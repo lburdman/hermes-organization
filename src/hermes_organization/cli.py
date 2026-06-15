@@ -135,8 +135,13 @@ def doctor() -> None:
 
 
 @route_app.command("show")
-def route_show(workflow: str = typer.Option(..., "--workflow"), task_type: str = typer.Option(..., "--task-type"), complexity: str = typer.Option(..., "--complexity"), risk: str = typer.Option(..., "--risk"), budget: str = typer.Option(..., "--budget")) -> None:
-    console.print_json(data=DeterministicRouter().route(workflow, task_type, complexity, risk, budget).to_dict())
+def route_show(run_id: str) -> None:
+    try:
+        artifact = _load_run(run_id)
+    except FileNotFoundError as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    console.print_json(data={"run_id": run_id, "route": artifact.routing_decision, "created_at": artifact.created_at})
 
 
 @route_app.command("decide")
@@ -150,10 +155,7 @@ def route_decide(
     request_file: Optional[Path] = typer.Option(None, "--request-file"),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
-    has_legacy = any(v is not None for v in (workflow, task_type, complexity, risk, budget))
     has_request = request is not None or request_file is not None
-    if has_legacy and has_request:
-        raise typer.BadParameter("provide either request file/request or inline arguments, not both")
     if has_request:
         payload = _load_request(request, request_file)
         request_obj, decision_dict, cost = _route_from_request(payload)
@@ -298,8 +300,8 @@ def costs_summary(
         "provider_calls_made": sum(1 for a in filtered if a.costs.get("provider_called")),
         "runs_with_estimated_costs": sum(1 for a in filtered if a.costs.get("estimated_cost_usd") is not None),
         "runs_with_unknown_costs": sum(1 for a in filtered if a.costs.get("estimated_cost_usd") is None),
-        "estimated_total_usd": sum(float(a.costs.get("estimated_cost_usd", 0) or 0) for a in filtered if a.costs.get("estimated_cost_usd") is not None),
-        "actual_total_usd": sum(float(a.costs.get("actual_cost_usd", 0) or 0) for a in filtered if a.costs.get("actual_cost_usd") is not None),
+        "estimated_total_usd": None if any(a.costs.get("estimated_cost_usd") is None for a in filtered) else sum(float(a.costs.get("estimated_cost_usd", 0) or 0) for a in filtered),
+        "actual_total_usd": None if any(a.costs.get("actual_cost_usd") is None for a in filtered) else sum(float(a.costs.get("actual_cost_usd", 0) or 0) for a in filtered),
         "provider_breakdown": {},
         "model_class_breakdown": {},
         "project_breakdown": {},

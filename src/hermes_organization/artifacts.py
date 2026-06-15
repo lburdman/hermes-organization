@@ -63,6 +63,7 @@ class RunArtifactStore:
     def save(self, artifact: RunArtifact) -> Path:
         run_dir = self.path_for(artifact.run_id)
         run_dir.mkdir(parents=True, exist_ok=False)
+        (run_dir / "artifact.json").write_text(json.dumps(artifact.to_dict(), indent=2), encoding="utf-8")
         (run_dir / "request.json").write_text(json.dumps(artifact.request, indent=2), encoding="utf-8")
         (run_dir / "routing-decision.json").write_text(json.dumps(artifact.routing_decision, indent=2), encoding="utf-8")
         (run_dir / "costs.json").write_text(json.dumps(artifact.costs, indent=2), encoding="utf-8")
@@ -71,6 +72,17 @@ class RunArtifactStore:
 
     def load(self, run_id: str) -> RunArtifact:
         run_dir = self.path_for(run_id)
+        artifact_path = run_dir / "artifact.json"
+        if artifact_path.exists():
+            data = json.loads(artifact_path.read_text(encoding="utf-8"))
+            return RunArtifact(
+                run_id=str(data["run_id"]),
+                created_at=str(data.get("created_at", "")),
+                request=data["request"],
+                routing_decision=data["routing_decision"],
+                costs=data["costs"],
+                events=data.get("events", []),
+            )
         return RunArtifact(
             run_id=run_id,
             created_at="",
