@@ -18,7 +18,9 @@ Routing never calls a provider: `route decide` only records a decision (`executi
 
 ### Health
 
-- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error.
+- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error. `--json` prints the same counts as JSON (`{"checks": [...]}`).
+
+Every read command (`doctor`, `route show|explain|providers|models|registries`, `costs show|summary`, `spec list|show|validate|path`) accepts `--json` for plain machine-readable JSON. Defaults per family: `route show`, `route explain`, `costs *` and `spec validate` print JSON; `doctor`, `route providers|models|registries` and `spec list|show` print tables; `spec path` prints the bare path.
 
 ### Routing
 

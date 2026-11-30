@@ -148,3 +148,35 @@ def test_route_decide_unknown_workflow_prints_error_exit_1(tmp_path: Path) -> No
     _assert_clean_failure(result, 1)
     request = json.dumps({"project_id": "p", "workflow_id": "no_such_workflow", "task_type": "x", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": 1, "fallback_allowed": False})
     _assert_clean_failure(_run_cli(["route", "decide", "--request", request], tmp_path), 1)
+
+
+def _json_ok(args: list[str], tmp_path: Path) -> dict[str, object]:
+    result = _run_cli(args, tmp_path)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_read_commands_accept_json(tmp_path: Path) -> None:
+    doctor = _json_ok(["doctor", "--json"], tmp_path)
+    assert {check["area"] for check in doctor["checks"]} >= {"Providers", "Projects"}
+    registries = _json_ok(["route", "registries", "--json"], tmp_path)
+    assert any(p["provider_id"] == "openai" for p in registries["providers"])
+    assert registries["models"]
+
+    assert _json_ok(["spec", "list", "--json"], tmp_path) == {"specs": []}
+    created = _run_cli(["spec", "create", "--project", "hermes-organization", "--title", "T", "--request", "Add a thing"], tmp_path)
+    assert created.returncode == 0, created.stderr
+    spec_id = created.stdout.strip().splitlines()[-1]
+
+    listed = _json_ok(["spec", "list", "--json"], tmp_path)
+    assert [s["spec_id"] for s in listed["specs"]] == [spec_id]
+    shown = _json_ok(["spec", "show", spec_id, "--json"], tmp_path)
+    assert shown["spec_id"] == spec_id and shown["project"] == "hermes-organization"
+    path = _json_ok(["spec", "path", spec_id, "--json"], tmp_path)
+    assert path["spec_id"] == spec_id and Path(path["path"]).is_dir()
+    validate = _run_cli(["spec", "validate", spec_id, "--json"], tmp_path)
+    assert "valid" in json.loads(validate.stdout)
+
+    request = json.dumps({"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": 0.25, "fallback_allowed": False})
+    run_id = _json_ok(["route", "decide", "--request", request, "--json"], tmp_path)["run_id"]
+    assert _json_ok(["route", "show", run_id, "--json"], tmp_path)["run_id"] == run_id
