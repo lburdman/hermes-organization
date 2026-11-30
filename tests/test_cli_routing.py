@@ -81,6 +81,22 @@ def test_route_discovery_and_cost_summary_subprocess(tmp_path: Path) -> None:
     assert '"summary"' in summary.stdout
 
 
+def test_inline_route_decide_project_is_attributed_in_costs_summary(tmp_path: Path) -> None:
+    inline = ["route", "decide", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"]
+    decide = _run_cli([*inline, "--project", "proj-a", "--json"], tmp_path)
+    assert decide.returncode == 0, decide.stderr
+    explain = _run_cli(["route", "explain", json.loads(decide.stdout)["run_id"], "--json"], tmp_path)
+    assert explain.returncode == 0, explain.stderr
+    assert json.loads(explain.stdout)["request"]["project_id"] == "proj-a"
+    other = _run_cli(inline, tmp_path)
+    assert other.returncode == 0, other.stderr
+    summary = _run_cli(["costs", "summary", "--project", "proj-a", "--json"], tmp_path)
+    assert summary.returncode == 0, summary.stderr
+    data = json.loads(summary.stdout)["summary"]
+    assert data["total_persisted_runs"] == 1
+    assert data["project_breakdown"] == {"proj-a": 1}
+
+
 def _assert_clean_failure(result: subprocess.CompletedProcess[str], code: int) -> None:
     assert result.returncode == code, result.stdout + result.stderr
     assert "Traceback" not in result.stderr

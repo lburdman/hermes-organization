@@ -169,6 +169,7 @@ def route_decide(
     budget: Optional[str] = typer.Option(None, "--budget"),
     request: Optional[str] = typer.Option(None, "--request"),
     request_file: Optional[Path] = typer.Option(None, "--request-file"),
+    project: Optional[str] = typer.Option(None, "--project", help="Project to attribute an inline decision to (costs summary --project)."),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
     has_request = request is not None or request_file is not None
@@ -186,6 +187,8 @@ def route_decide(
         if None in {workflow, task_type, complexity, risk, budget}:
             raise typer.BadParameter("either request file/request or inline arguments are required")
         request_obj = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
+        if project:
+            request_obj["project_id"] = project
         try:
             decision = DeterministicRouter().route(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
         except (ConfigurationError, RegistryError) as exc:
