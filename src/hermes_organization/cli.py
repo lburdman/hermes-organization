@@ -7,12 +7,13 @@ from typing import Optional
 from uuid import uuid4
 
 import typer
+import yaml
 from rich.console import Console
 from rich.table import Table
 
 from hermes_organization.artifacts import RunArtifact, RunArtifactStore
-from hermes_organization.config import ConfigurationError, load_organization_config
-from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry
+from hermes_organization.config import CONFIG_DIR, POLICIES_DIR, ConfigurationError, load_organization_config
+from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry, RegistryError
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
 from hermes_organization.specs.state_machine import InvalidTransitionError
 
@@ -27,9 +28,12 @@ app.add_typer(costs_app, name="costs")
 console = Console()
 
 
+def _root() -> Path:
+    return Path(os.environ.get("HERMES_ORG_ROOT", "."))
+
+
 def _service() -> SpecFactoryService:
-    root = Path(os.environ.get("HERMES_ORG_ROOT", "."))
-    return SpecFactoryService(root_dir=root)
+    return SpecFactoryService(root_dir=_root())
 
 
 def _run_store() -> RunArtifactStore:
@@ -132,15 +136,19 @@ def doctor() -> None:
     ]:
         table.add_row(name, str(len(values)), "PASS" if values else "EMPTY")
     console.print(table)
+    console.print(f"Root: {_root().resolve()}", soft_wrap=True)
+    # Config loading ignores HERMES_ORG_ROOT: it always reads the packaged config/policies dirs.
+    console.print(f"Config: packaged {CONFIG_DIR} and {POLICIES_DIR} (not read from Root)", soft_wrap=True)
 
 
 @route_app.command("show")
-def route_show(run_id: str) -> None:
+def route_show(run_id: str, json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
     try:
         artifact = _load_run(run_id)
     except FileNotFoundError as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    # Output is always JSON; --json is accepted so scripts can pass it uniformly.
     console.print_json(data={"run_id": run_id, "route": artifact.routing_decision, "created_at": artifact.created_at})
 
 
@@ -256,9 +264,21 @@ def route_models(json_output: bool = typer.Option(False, "--json", help="Emit ma
 
 
 @route_app.command("registries")
-def route_registries() -> None:
-    providers = ProviderRegistry().providers
-    models = ModelRegistry().model_classes
+def route_registries(json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    try:
+        providers = ProviderRegistry().providers
+        models = ModelRegistry().model_classes
+    except (ConfigurationError, RegistryError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        console.print_json(
+            data={
+                "providers": [{"provider_id": pid, "enabled": r.enabled, "status": r.status} for pid, r in providers.items()],
+                "models": [{"model_class": mid, "enabled": r.enabled, "provider": r.provider, "model": r.model} for mid, r in models.items()],
+            }
+        )
+        return
     table = Table(title="Registries")
     for column in ["Type", "ID", "Enabled", "Provider / Status"]:
         table.add_column(column)
@@ -338,29 +358,40 @@ def spec_create(project: str = typer.Option(..., "--project"), title: str = type
 
 
 @spec_app.command("list")
-def spec_list(project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
     service = _service()
     root = service.storage.projects_dir
+    rows: list[dict[str, str]] = []
+    try:
+        if root.exists():
+            for project_dir in sorted(root.iterdir()):
+                if not project_dir.is_dir() or (project and project_dir.name != project):
+                    continue
+                specs_dir = project_dir / "specs"
+                if not specs_dir.exists():
+                    continue
+                for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
+                    try:
+                        metadata = service._load_metadata(spec_dir)
+                        rows.append({"spec_id": metadata["spec_id"], "project_id": metadata["project_id"], "title": metadata["title"], "status": metadata["status"], "path": str(spec_dir.resolve())})
+                    except (KeyError, TypeError, yaml.YAMLError) as exc:
+                        raise SpecFactoryError(f"Invalid metadata for spec in {spec_dir}: {exc!r}") from exc
+    except (ConfigurationError, SpecFactoryError, OSError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        console.print_json(data={"specs": rows})
+        return
     table = Table(title="Specifications")
     for column in ["Spec ID", "Project", "Title", "Status", "Path"]:
         table.add_column(column)
-    if not root.exists():
-        console.print(table)
-        return
-    for project_dir in sorted(root.iterdir()):
-        if not project_dir.is_dir() or (project and project_dir.name != project):
-            continue
-        specs_dir = project_dir / "specs"
-        if not specs_dir.exists():
-            continue
-        for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
-            metadata = service._load_metadata(spec_dir)
-            table.add_row(metadata["spec_id"], metadata["project_id"], metadata["title"], metadata["status"], str(spec_dir.resolve()))
+    for row in rows:
+        table.add_row(row["spec_id"], row["project_id"], row["title"], row["status"], row["path"])
     console.print(table)
 
 
 @spec_app.command("show")
-def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
@@ -369,6 +400,22 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    if json_output:
+        console.print_json(
+            data={
+                "spec_id": spec_id,
+                "project_id": metadata["project_id"],
+                "title": metadata["title"],
+                "status": metadata["status"],
+                "path": str(spec_dir.resolve()),
+                "created": metadata["created_at"],
+                "updated": metadata["updated_at"],
+                "requirements": len(metadata.get("requirements", [])),
+                "open_questions": len(metadata.get("open_questions", [])),
+                "validation": "valid" if validation.valid else "invalid",
+            }
+        )
+        return
     table = Table(title=f"Specification {spec_id}")
     for column in ["Field", "Value"]:
         table.add_column(column)
@@ -378,7 +425,11 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
 
 
 @spec_app.command("validate")
-def spec_validate(spec_id: str, project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_validate(
+    spec_id: str,
+    project: Optional[str] = typer.Option(None, "--project"),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON (output is always JSON)."),
+) -> None:
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)

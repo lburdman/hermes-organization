@@ -18,16 +18,16 @@ Routing never calls a provider: `route decide` only records a decision (`executi
 
 ### Health
 
-- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error.
+- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error. After the table it prints `Root: <path>` (the resolved `HERMES_ORG_ROOT`, default `.`) and a `Config:` line; config and policies are always read from the packaged `config/` and `policies/`, not from that root.
 
 ### Routing
 
 - `hermes-org route decide` — make a deterministic routing decision and persist it as a new run (prints `run_id`). Provide **either** all of `--workflow`, `--task-type`, `--complexity`, `--risk`, `--budget` **or** a request via `--request` (a JSON object string, or plain text) / `--request-file PATH` (`.json`, otherwise YAML). A request must contain the keys `project_id`, `workflow_id`, `task_type`, `complexity`, `risk`, `privacy`, `context_size`, `required_tools`, `budget_usd`, `fallback_allowed`. Add `--json` for machine-readable output (including `artifact_path`). Precondition: valid routing config in `config/`; fails if neither form is fully supplied. Writes `runtime/runs/<RUN-ID>/`.
-- `hermes-org route show RUN-ID` — print the persisted routing decision for a run. Precondition: the run exists under `runtime/runs/<RUN-ID>/` (created by `route decide`); otherwise `Unknown run` and exit code 1.
+- `hermes-org route show RUN-ID` — print the persisted routing decision for a run (always JSON; `--json` is accepted for uniformity). Precondition: the run exists under `runtime/runs/<RUN-ID>/` (created by `route decide`); otherwise `Unknown run` and exit code 1.
 - `hermes-org route explain RUN-ID` — show the request, selected route, rejected candidates, budget evaluation, fallback policy and cost status of a run (`--json` for plain JSON). Precondition: same persisted run as `route show`.
 - `hermes-org route providers` — list registered providers with enabled/configured state, eligibility and capabilities (`--json` available). Precondition: `config/providers.yaml`.
 - `hermes-org route models` — list model classes with provider, model, enabled state and allowed task types (`--json` available). Precondition: `config/models.yaml`.
-- `hermes-org route registries` — combined table of providers and model classes. Precondition: `config/providers.yaml` and `config/models.yaml`.
+- `hermes-org route registries` — combined table of providers and model classes (`--json` available). Precondition: `config/providers.yaml` and `config/models.yaml`.
 
 ### Costs
 
@@ -39,9 +39,9 @@ Routing never calls a provider: `route decide` only records a decision (`executi
 Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/` in `HERMES_ORG_ROOT`. Where a command accepts `--project` it is optional and narrows the lookup; without it every project is searched.
 
 - `hermes-org spec create --project PROJECT --title TITLE (--request TEXT | --request-file PATH)` — create a spec and print its ID. Exactly one of `--request` / `--request-file` is required; `--created-by` defaults to `human`. Precondition: `PROJECT` is defined in `config/projects.yaml`.
-- `hermes-org spec list [--project PROJECT]` — table of specs with ID, project, title, status and path. Precondition: none (an empty table is printed when there are no specs).
-- `hermes-org spec show SPEC-ID [--project PROJECT]` — show metadata, status and validation result of a spec. Precondition: the spec exists.
-- `hermes-org spec validate SPEC-ID [--project PROJECT]` — validate a spec and print the result as JSON; exit code 1 if invalid. Precondition: the spec exists.
+- `hermes-org spec list [--project PROJECT]` — table of specs with ID, project, title, status and path (`--json` available, `{"specs": [...]}`). Precondition: none (an empty table is printed when there are no specs).
+- `hermes-org spec show SPEC-ID [--project PROJECT]` — show metadata, status and validation result of a spec (`--json` available). Precondition: the spec exists.
+- `hermes-org spec validate SPEC-ID [--project PROJECT]` — validate a spec and print the result as JSON (`--json` is accepted; output is always JSON); exit code 1 if invalid. Precondition: the spec exists.
 - `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1.
 - `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec. Preconditions: the spec exists and its status is `ready_for_approval`.
 - `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.

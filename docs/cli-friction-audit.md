@@ -30,7 +30,9 @@ repository, so the scope was taken from the task description.
 
 ## Medium value (inconsistencies)
 
-5. **`--json` is available only on some commands.** `route decide|explain|
+5. **DONE** — `route show|registries` and `spec list|show|validate` now accept
+   `--json` (default output unchanged; `route show` and `spec validate` stay
+   JSON-only). Original finding: **`--json` is available only on some commands.** `route decide|explain|
    providers|models`, `costs show|summary` have it; `route show`,
    `route registries`, `spec list|show|validate` do not. `route show` and
    `spec validate` always print JSON, `spec list|show` always print tables.
@@ -50,7 +52,9 @@ repository, so the scope was taken from the task description.
    commands and resolved by scanning every project; `spec approve` for an id
    that exists in two projects silently takes the first match. Fix: error on
    ambiguity and tell the user to pass `--project`.
-10. **`HERMES_ORG_ROOT` is honoured by `route`, `costs` and `spec` but not by
+10. **DONE (doctor only)** — `doctor` prints `Root: <path>` and states that
+    config is read from the packaged dirs. Printing the root in `route decide`
+    output is still open. Original finding: **`HERMES_ORG_ROOT` is honoured by `route`, `costs` and `spec` but not by
     `doctor`,** which always loads the packaged config. A user who sets the
     variable gets no hint which root was used. Fix: print the resolved root in
     `doctor` and in `route decide` output.
