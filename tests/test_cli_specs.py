@@ -101,3 +101,13 @@ def test_cli_reject_unknown_spec(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cli_module, "_service", lambda: service)
     result = runner.invoke(cli_module.app, ["spec", "show", "SPEC-20260613-001-missing"])
     assert result.exit_code != 0
+
+
+def test_cli_spec_path_unknown_spec_prints_error_without_traceback(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    for args in (["spec", "path", "SPEC-20260613-001-missing"], ["spec", "path", "SPEC-20260613-001-missing", "--project", "demo"]):
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 1
+        assert "Unknown spec" in result.output
+        assert not isinstance(result.exception, FileNotFoundError)

@@ -465,7 +465,12 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), n
 @spec_app.command("path")
 def spec_path(spec_id: str, project: Optional[str] = typer.Option(None, "--project")) -> None:
     service = _service()
-    typer.echo(str(_find_spec_dir(service, spec_id, project).resolve()))
+    try:
+        spec_dir = _find_spec_dir(service, spec_id, project)
+    except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    typer.echo(str(spec_dir.resolve()))
 
 
 def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[str]) -> Path:
