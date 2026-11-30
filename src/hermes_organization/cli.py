@@ -224,6 +224,11 @@ def route_decide(
         console.print(f"provider: {decision_dict['provider_id']}")
         console.print(f"model_class: {decision_dict['model_class']}")
         console.print(f"model_name: {decision_dict['model_name']}")
+        # markup=False: paths may contain "[...]" which Rich would swallow as markup.
+        console.print(f"routing_status: {output['routing_status']}", markup=False, soft_wrap=True)
+        console.print(f"execution_status: {output['execution_status']}", markup=False, soft_wrap=True)
+        console.print("provider_called: False (no provider was called)", markup=False, soft_wrap=True)
+        console.print(f"artifact_path: {output['artifact_path']}", markup=False, soft_wrap=True)
 
 
 @route_app.command("explain")

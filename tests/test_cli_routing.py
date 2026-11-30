@@ -97,6 +97,22 @@ def test_inline_route_decide_project_is_attributed_in_costs_summary(tmp_path: Pa
     assert data["project_breakdown"] == {"proj-a": 1}
 
 
+def test_route_decide_text_output_shows_artifact_path_and_statuses(tmp_path: Path) -> None:
+    root = tmp_path / "[red]" / "a-fairly-long-directory-name-to-force-wrapping-in-narrow-terminals"
+    root.mkdir(parents=True)
+    inline = ["route", "decide", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"]
+    result = _run_cli(inline, root)
+    assert result.returncode == 0, result.stderr
+    lines = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+    assert lines["routing_status"] == "decided"
+    assert lines["execution_status"] == "not_started"
+    assert "no provider was called" in lines["provider_called"]
+    artifact_path = Path(lines["artifact_path"])
+    assert "[red]" in artifact_path.parts
+    assert artifact_path.name == lines["run_id"]
+    assert artifact_path.exists()
+
+
 def _assert_clean_failure(result: subprocess.CompletedProcess[str], code: int) -> None:
     assert result.returncode == code, result.stdout + result.stderr
     assert "Traceback" not in result.stderr
