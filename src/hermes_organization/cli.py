@@ -12,7 +12,7 @@ from rich.table import Table
 
 from hermes_organization.artifacts import RunArtifact, RunArtifactStore
 from hermes_organization.config import ConfigurationError, load_organization_config
-from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry
+from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry, RegistryError
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
 from hermes_organization.specs.state_machine import InvalidTransitionError
 
@@ -45,14 +45,30 @@ def _json(data: object) -> None:
 
 
 def _request_payload_from_file(path: Path) -> dict[str, object]:
-    raw = path.read_text(encoding="utf-8")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise typer.BadParameter(f"cannot read request file {path}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise typer.BadParameter(f"request file {path} is not valid UTF-8") from exc
     if path.suffix.lower() == ".json":
-        return json.loads(raw)
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError) as exc:
+            # ValueError covers JSONDecodeError and the int digit-limit error.
+            raise typer.BadParameter(f"request file {path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise typer.BadParameter("request file must contain an object")
+        return data
     try:
         import yaml
     except Exception as exc:  # pragma: no cover
         raise typer.BadParameter("YAML support is unavailable") from exc
-    data = yaml.safe_load(raw)
+    try:
+        data = yaml.safe_load(raw)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
+        # ValueError covers invalid dates such as 2026-02-30.
+        raise typer.BadParameter(f"request file {path} is not valid YAML: {exc}") from exc
     if not isinstance(data, dict):
         raise typer.BadParameter("request file must contain an object")
     return data
@@ -65,7 +81,7 @@ def _load_request(request: Optional[str], request_file: Optional[Path]) -> dict[
         raise typer.BadParameter("request is required")
     try:
         payload = json.loads(request)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         payload = {"request": request}
     if not isinstance(payload, dict):
         raise typer.BadParameter("request must be an object")
@@ -158,12 +174,23 @@ def route_decide(
     has_request = request is not None or request_file is not None
     if has_request:
         payload = _load_request(request, request_file)
-        request_obj, decision_dict, cost = _route_from_request(payload)
+        try:
+            request_obj, decision_dict, cost = _route_from_request(payload)
+        except (ConfigurationError, RegistryError) as exc:
+            _print_error(str(exc))
+            raise typer.Exit(code=1) from exc
+        except ValueError as exc:
+            # e.g. str() of an integer beyond the interpreter digit limit.
+            raise typer.BadParameter(f"invalid request value: {exc}") from exc
     else:
         if None in {workflow, task_type, complexity, risk, budget}:
             raise typer.BadParameter("either request file/request or inline arguments are required")
         request_obj = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
-        decision = DeterministicRouter().route(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
+        try:
+            decision = DeterministicRouter().route(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
+        except (ConfigurationError, RegistryError) as exc:
+            _print_error(str(exc))
+            raise typer.Exit(code=1) from exc
         decision_dict = {
             **decision.to_dict(),
             "routing_status": "decided",

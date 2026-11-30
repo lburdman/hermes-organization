@@ -79,3 +79,40 @@ def test_route_discovery_and_cost_summary_subprocess(tmp_path: Path) -> None:
     summary = _run_cli(["costs", "summary"], tmp_path)
     assert summary.returncode == 0, summary.stderr
     assert '"summary"' in summary.stdout
+
+
+def _assert_clean_failure(result: subprocess.CompletedProcess[str], code: int) -> None:
+    assert result.returncode == code, result.stdout + result.stderr
+    assert "Traceback" not in result.stderr
+    assert "Traceback" not in result.stdout
+
+
+def test_route_decide_bad_request_files_have_no_traceback(tmp_path: Path) -> None:
+    cases = {
+        "bad.json": "{not json",
+        "list.json": "[1, 2]",
+        "bigint.json": '{"x": ' + "9" * 5000 + "}",
+        "deep.json": "[" * 200000,
+        "badyaml.yaml": "a: [unclosed",
+        "baddate.yaml": "date: 2026-02-30\n",
+        "scalar.yaml": "just text",
+    }
+    for name, content in cases.items():
+        path = tmp_path / name
+        path.write_text(content, encoding="utf-8")
+        _assert_clean_failure(_run_cli(["route", "decide", "--request-file", str(path)], tmp_path), 2)
+    binary = tmp_path / "binary.json"
+    binary.write_bytes(b"\xff\xfe\x00")
+    _assert_clean_failure(_run_cli(["route", "decide", "--request-file", str(binary)], tmp_path), 2)
+
+
+def test_route_decide_missing_or_directory_request_file(tmp_path: Path) -> None:
+    _assert_clean_failure(_run_cli(["route", "decide", "--request-file", str(tmp_path / "nope.json")], tmp_path), 2)
+    _assert_clean_failure(_run_cli(["route", "decide", "--request-file", str(tmp_path)], tmp_path), 2)
+
+
+def test_route_decide_unknown_workflow_prints_error_exit_1(tmp_path: Path) -> None:
+    result = _run_cli(["route", "decide", "--workflow", "no_such_workflow", "--task-type", "x", "--complexity", "low", "--risk", "low", "--budget", "1"], tmp_path)
+    _assert_clean_failure(result, 1)
+    request = json.dumps({"project_id": "p", "workflow_id": "no_such_workflow", "task_type": "x", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": 1, "fallback_allowed": False})
+    _assert_clean_failure(_run_cli(["route", "decide", "--request", request], tmp_path), 1)
