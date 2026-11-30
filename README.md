@@ -18,7 +18,7 @@ Routing never calls a provider: `route decide` only records a decision (`executi
 
 ### Health
 
-- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error. `--json` prints the same counts as JSON (`{"checks": [...]}`).
+- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error. `--json` prints the same counts as JSON (`{"root": ..., "config_dir": ..., "checks": [...]}`). It also prints the resolved `HERMES_ORG_ROOT` (where runs and specs are stored) and the packaged `config_dir` it validated.
 
 Every read command (`doctor`, `route show|explain|providers|models|registries`, `costs show|summary`, `spec list|show|validate|path`) accepts `--json` for plain machine-readable JSON. Defaults per family: `route show`, `route explain`, `costs *` and `spec validate` print JSON; `doctor`, `route providers|models|registries` and `spec list|show` print tables; `spec path` prints the bare path.
 
@@ -40,12 +40,12 @@ Every read command (`doctor`, `route show|explain|providers|models|registries`, 
 
 Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/` in `HERMES_ORG_ROOT`. Where a command accepts `--project` it is optional and narrows the lookup; without it every project is searched.
 
-- `hermes-org spec create --project PROJECT --title TITLE (--request TEXT | --request-file PATH)` — create a spec and print its ID. Exactly one of `--request` / `--request-file` is required; `--created-by` defaults to `human`. Precondition: `PROJECT` is defined in `config/projects.yaml`.
+- `hermes-org spec create --project PROJECT --title TITLE (--request TEXT | --request-file PATH)` — create a spec and print its ID. Exactly one of `--request` / `--request-file` is required; `--created-by` (alias `--actor`) defaults to `human`. Precondition: `PROJECT` is defined in `config/projects.yaml`.
 - `hermes-org spec list [--project PROJECT]` — table of specs with ID, project, title, status and path. Precondition: none (an empty table is printed when there are no specs).
 - `hermes-org spec show SPEC-ID [--project PROJECT]` — show metadata, status and validation result of a spec. Precondition: the spec exists.
 - `hermes-org spec validate SPEC-ID [--project PROJECT]` — validate a spec and print the result as JSON; exit code 1 if invalid. Precondition: the spec exists.
 - `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1.
-- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec. Preconditions: the spec exists and its status is `ready_for_approval`.
+- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec (`--actor` is an alias of `--approver`). If the ID exists in several projects, `--project` is required. Preconditions: the spec exists and its status is `ready_for_approval`.
 - `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
 - `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists.
 

@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from hermes_organization.artifacts import RunArtifact, RunArtifactStore
-from hermes_organization.config import ConfigurationError, load_organization_config
+from hermes_organization.config import CONFIG_DIR, ConfigurationError, load_organization_config
 from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry, RegistryError
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
 from hermes_organization.specs.state_machine import InvalidTransitionError
@@ -25,6 +25,8 @@ app.add_typer(route_app, name="route")
 app.add_typer(costs_app, name="costs")
 
 console = Console()
+
+BUDGET_NOT_EVALUATED = "not_evaluated"
 
 
 def _service() -> SpecFactoryService:
@@ -95,11 +97,25 @@ def _load_run(run_id: str) -> RunArtifact:
         raise FileNotFoundError(f"Unknown run: {run_id}") from exc
 
 
-def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+def _validate_request_keys(payload: dict[str, object]) -> None:
     required = ["project_id", "workflow_id", "task_type", "complexity", "risk", "privacy", "context_size", "required_tools", "budget_usd", "fallback_allowed"]
     missing = [key for key in required if key not in payload]
     if missing:
         raise typer.BadParameter(f"missing required keys: {', '.join(missing)}")
+
+
+def _normalize_decision(decision: dict[str, object]) -> dict[str, object]:
+    """Relabel the legacy hard-coded ``within_budget`` placeholder as ``not_evaluated``.
+
+    Older run artifacts persisted ``within_budget`` although no budget check ever ran.
+    """
+    evaluation = decision.get("budget_evaluation")
+    if isinstance(evaluation, dict) and evaluation.get("status") == "within_budget":
+        return {**decision, "budget_evaluation": {**evaluation, "status": BUDGET_NOT_EVALUATED}}
+    return decision
+
+
+def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
     workflow = str(payload["workflow_id"])
     task_type = str(payload["task_type"])
     complexity = str(payload["complexity"])
@@ -108,6 +124,7 @@ def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], 
     decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
     request = dict(payload)
     cost = CostLedger().record(decision, 0, 0)
+    cost["budget_usd"] = payload["budget_usd"]
     cost["estimated_cost_usd"] = None
     cost["actual_cost_usd"] = None
     cost["provider_called"] = False
@@ -121,7 +138,7 @@ def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], 
         "actual_cost_usd": None,
         "request": request,
         "rejected_candidates": [],
-        "budget_evaluation": {"budget_usd": payload["budget_usd"], "status": "within_budget"},
+        "budget_evaluation": {"budget_usd": payload["budget_usd"], "status": BUDGET_NOT_EVALUATED},
         "fallback_policy": {"fallback_allowed": payload.get("fallback_allowed", False)},
     }
     return request, decision_dict, cost
@@ -129,6 +146,7 @@ def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], 
 
 @app.command()
 def doctor(json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    root = _service().storage.root_dir.resolve()
     try:
         config = load_organization_config()
     except ConfigurationError as exc:
@@ -143,7 +161,7 @@ def doctor(json_output: bool = typer.Option(False, "--json", help="Emit machine-
         ("Approval classes", config["approvals"].get("approval_classes", {})),
     ]
     if json_output:
-        _json({"checks": [{"area": name, "count": len(values), "status": "PASS" if values else "EMPTY"} for name, values in areas]})
+        _json({"root": str(root), "config_dir": str(CONFIG_DIR), "checks": [{"area": name, "count": len(values), "status": "PASS" if values else "EMPTY"} for name, values in areas]})
         return
     table = Table(title="Hermes Organization Doctor")
     table.add_column("Area")
@@ -152,6 +170,9 @@ def doctor(json_output: bool = typer.Option(False, "--json", help="Emit machine-
     for name, values in areas:
         table.add_row(name, str(len(values)), "PASS" if values else "EMPTY")
     console.print(table)
+    # markup=False: paths may contain "[...]" which Rich would swallow as markup.
+    console.print(f"root: {root} (HERMES_ORG_ROOT; runs and specs live here)", markup=False, soft_wrap=True)
+    console.print(f"config_dir: {CONFIG_DIR} (packaged configuration, not read from root)", markup=False, soft_wrap=True)
 
 
 @route_app.command("show")
@@ -161,7 +182,7 @@ def route_show(run_id: str, json_output: bool = typer.Option(False, "--json", he
     except FileNotFoundError as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
-    data = {"run_id": run_id, "route": artifact.routing_decision, "created_at": artifact.created_at}
+    data = {"run_id": run_id, "route": _normalize_decision(artifact.routing_decision), "created_at": artifact.created_at}
     if json_output:
         _json(data)
     else:
@@ -183,44 +204,21 @@ def route_decide(
     has_request = request is not None or request_file is not None
     if has_request:
         payload = _load_request(request, request_file)
-        try:
-            request_obj, decision_dict, cost = _route_from_request(payload)
-        except (ConfigurationError, RegistryError) as exc:
-            _print_error(str(exc))
-            raise typer.Exit(code=1) from exc
-        except ValueError as exc:
-            # e.g. str() of an integer beyond the interpreter digit limit.
-            raise typer.BadParameter(f"invalid request value: {exc}") from exc
+        _validate_request_keys(payload)
     else:
         if None in {workflow, task_type, complexity, risk, budget}:
             raise typer.BadParameter("either request file/request or inline arguments are required")
-        request_obj = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
+        payload = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
         if project:
-            request_obj["project_id"] = project
-        try:
-            decision = DeterministicRouter().route(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
-        except (ConfigurationError, RegistryError) as exc:
-            _print_error(str(exc))
-            raise typer.Exit(code=1) from exc
-        decision_dict = {
-            **decision.to_dict(),
-            "routing_status": "decided",
-            "execution_status": "not_started",
-            "provider_called": False,
-            "estimated_cost_usd": None,
-            "actual_cost_usd": None,
-            "request": request_obj,
-            "rejected_candidates": [],
-            "budget_evaluation": {"budget_usd": budget, "status": "within_budget"},
-            "fallback_policy": {"fallback_allowed": False},
-        }
-        cost = {
-            "estimated_cost_usd": None,
-            "actual_cost_usd": None,
-            "provider_called": False,
-            "execution_status": "not_started",
-            "budget_usd": budget,
-        }
+            payload["project_id"] = project
+    try:
+        request_obj, decision_dict, cost = _route_from_request(payload)
+    except (ConfigurationError, RegistryError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    except ValueError as exc:
+        # e.g. str() of an integer beyond the interpreter digit limit.
+        raise typer.BadParameter(f"invalid request value: {exc}") from exc
     run_id = f"run-{uuid4().hex[:12]}"
     artifact = RunArtifact.create(run_id, request_obj, decision_dict, cost, events=[{"type": "routing_decision_created"}])
     _run_store().save(artifact)
@@ -246,13 +244,14 @@ def route_explain(run_id: str, json_output: bool = typer.Option(False, "--json",
     except FileNotFoundError as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    decision = _normalize_decision(artifact.routing_decision)
     data = {
         "run_id": run_id,
         "request": artifact.request,
-        "selected_route": artifact.routing_decision,
-        "rejected_candidates": artifact.routing_decision.get("rejected_candidates", []),
-        "budget_evaluation": artifact.routing_decision.get("budget_evaluation", {}),
-        "fallback_policy": artifact.routing_decision.get("fallback_policy", {}),
+        "selected_route": decision,
+        "rejected_candidates": decision.get("rejected_candidates", []),
+        "budget_evaluation": decision.get("budget_evaluation", {}),
+        "fallback_policy": decision.get("fallback_policy", {}),
         "execution_status": artifact.costs.get("execution_status"),
         "provider_called": artifact.costs.get("provider_called"),
         "estimated_cost_usd": artifact.costs.get("estimated_cost_usd"),
@@ -367,7 +366,7 @@ def costs_summary(
         wf = str(artifact.routing_decision.get("workflow_id"))
         for key, value in [("provider_breakdown", pid), ("model_class_breakdown", mclass), ("project_breakdown", proj), ("workflow_breakdown", wf)]:
             summary[key][value] = summary[key].get(value, 0) + 1
-    data = {"summary": summary, "runs": [a.to_dict() for a in filtered]}
+    data = {"summary": summary, "runs": [{**a.to_dict(), "routing_decision": _normalize_decision(a.routing_decision)} for a in filtered]}
     if json_output:
         _json(data)
     else:
@@ -375,7 +374,7 @@ def costs_summary(
 
 
 @spec_app.command("create")
-def spec_create(project: str = typer.Option(..., "--project"), title: str = typer.Option(..., "--title"), request: Optional[str] = typer.Option(None, "--request"), request_file: Optional[Path] = typer.Option(None, "--request-file"), created_by: str = typer.Option("human", "--created-by")) -> None:
+def spec_create(project: str = typer.Option(..., "--project"), title: str = typer.Option(..., "--title"), request: Optional[str] = typer.Option(None, "--request"), request_file: Optional[Path] = typer.Option(None, "--request-file"), created_by: str = typer.Option("human", "--created-by", "--actor")) -> None:
     if (request is None and request_file is None) or (request is not None and request_file is not None):
         raise typer.BadParameter("exactly one of --request or --request-file is required")
     if request_file is not None:
@@ -400,7 +399,7 @@ def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_out
         if not specs_dir.exists():
             continue
         for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
-            metadata = service._load_metadata(spec_dir)
+            metadata = service.load_spec(spec_dir)
             rows.append({"spec_id": metadata["spec_id"], "project_id": metadata["project_id"], "title": metadata["title"], "status": metadata["status"], "path": str(spec_dir.resolve())})
     if json_output:
         _json({"specs": rows})
@@ -418,7 +417,7 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec(spec_dir)
         validation = service.validate_spec(spec_id, project_id=metadata["project_id"], spec_dir=spec_dir)
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
@@ -440,7 +439,7 @@ def spec_validate(spec_id: str, project: Optional[str] = typer.Option(None, "--p
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec(spec_dir)
         result = service.validate_spec(spec_id, project_id=metadata["project_id"], spec_dir=spec_dir)
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
@@ -458,7 +457,7 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec(spec_dir)
         old_status = metadata["status"]
         service.transition_spec(spec_id, metadata["project_id"], to, actor=actor, note=note)
     except InvalidTransitionError as exc:
@@ -471,11 +470,11 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
 
 
 @spec_app.command("approve")
-def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver", "--actor"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec(spec_dir)
         if metadata["status"] != "ready_for_approval":
             raise SpecFactoryError("Approval is only allowed from ready_for_approval")
         service.transition_spec(spec_id, metadata["project_id"], "approved", actor=approver, note=note)
@@ -486,11 +485,11 @@ def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), 
 
 
 @spec_app.command("reject")
-def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver", "--actor"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec(spec_dir)
         if metadata["status"] not in {"ready_for_approval", "under_review", "changes_requested"}:
             raise SpecFactoryError("Reject can only be applied to an active spec")
         service.transition_spec(spec_id, metadata["project_id"], "rejected", actor=approver, note=note)
@@ -520,11 +519,13 @@ def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[
         if not spec_dir.exists():
             raise FileNotFoundError(f"Unknown spec: {spec_id}")
         return spec_dir
-    for project_dir in service.storage.projects_dir.glob("*"):
-        candidate = project_dir / "specs" / spec_id
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError(f"Unknown spec: {spec_id}")
+    matches = sorted(c for c in (p / "specs" / spec_id for p in service.storage.projects_dir.glob("*")) if c.exists())
+    if not matches:
+        raise FileNotFoundError(f"Unknown spec: {spec_id}")
+    if len(matches) > 1:
+        names = ", ".join(m.parent.parent.name for m in matches)
+        raise SpecFactoryError(f"Spec {spec_id} exists in several projects ({names}); pass --project to choose one")
+    return matches[0]
 
 
 if __name__ == "__main__":

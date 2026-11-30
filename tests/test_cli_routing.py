@@ -180,3 +180,46 @@ def test_read_commands_accept_json(tmp_path: Path) -> None:
     request = json.dumps({"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": 0.25, "fallback_allowed": False})
     run_id = _json_ok(["route", "decide", "--request", request, "--json"], tmp_path)["run_id"]
     assert _json_ok(["route", "show", run_id, "--json"], tmp_path)["run_id"] == run_id
+
+
+def test_doctor_reports_resolved_root_and_config_dir(tmp_path: Path) -> None:
+    data = _json_ok(["doctor", "--json"], tmp_path)
+    assert data["root"] == str(tmp_path.resolve())
+    assert Path(data["config_dir"]).name == "config"
+    text = _run_cli(["doctor"], tmp_path)
+    assert text.returncode == 0, text.stderr
+    assert f"root: {tmp_path.resolve()}" in text.stdout.replace("\n", "")
+
+
+_INLINE = ["route", "decide", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"]
+
+
+def test_new_runs_do_not_claim_budget_was_evaluated(tmp_path: Path) -> None:
+    run_id = _json_ok([*_INLINE, "--json"], tmp_path)["run_id"]
+    explain = _json_ok(["route", "explain", run_id, "--json"], tmp_path)
+    assert explain["budget_evaluation"]["status"] == "not_evaluated"
+    assert explain["request"]["budget_usd"] == "medium"
+    assert _json_ok(["costs", "show", run_id, "--json"], tmp_path)["cost"]["budget_usd"] == "medium"
+
+
+def test_historical_within_budget_is_not_evaluated_everywhere(tmp_path: Path) -> None:
+    run_id = _json_ok([*_INLINE, "--json"], tmp_path)["run_id"]
+    artifact_file = tmp_path / "runtime" / "runs" / run_id / "artifact.json"
+    data = json.loads(artifact_file.read_text(encoding="utf-8"))
+    data["routing_decision"]["budget_evaluation"]["status"] = "within_budget"
+    artifact_file.write_text(json.dumps(data), encoding="utf-8")
+    assert _json_ok(["route", "explain", run_id, "--json"], tmp_path)["budget_evaluation"]["status"] == "not_evaluated"
+    assert _json_ok(["route", "show", run_id, "--json"], tmp_path)["route"]["budget_evaluation"]["status"] == "not_evaluated"
+    summary = _json_ok(["costs", "summary", "--json"], tmp_path)
+    assert [run["routing_decision"]["budget_evaluation"]["status"] for run in summary["runs"]] == ["not_evaluated"]
+
+
+def test_inline_and_request_decisions_share_the_same_shape(tmp_path: Path) -> None:
+    inline = ["route", "decide", "--workflow", "system_diagnostic", "--task-type", "classification", "--complexity", "low", "--risk", "low", "--budget", "0.25", "--project", "hermes-organization"]
+    inline_id = _json_ok([*inline, "--json"], tmp_path)["run_id"]
+    request = json.dumps({"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": "0.25", "fallback_allowed": False})
+    request_id = _json_ok(["route", "decide", "--request", request, "--json"], tmp_path)["run_id"]
+    first = _json_ok(["route", "show", inline_id, "--json"], tmp_path)["route"]
+    second = _json_ok(["route", "show", request_id, "--json"], tmp_path)["route"]
+    assert set(first) == set(second)
+    assert first["budget_evaluation"] == second["budget_evaluation"]
