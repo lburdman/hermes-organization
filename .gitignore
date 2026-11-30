@@ -34,3 +34,8 @@ runtime/state/*
 *.tmp
 *.bak
 *.swp
+
+# Build artifacts
+*.egg-info/
+build/
+dist/
