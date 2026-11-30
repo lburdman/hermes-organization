@@ -20,5 +20,5 @@ The cost ledger summarizes persisted routing runs.
 ## CLI
 
 - `hermes-org costs show <RUN-ID>`
-- `hermes-org costs summary`
+- `hermes-org costs summary` (optional `--project`, `--provider`, `--workflow`)
 - `hermes-org costs summary --json`
