@@ -206,6 +206,9 @@ class SpecFactoryService:
             "- [ ] TASK-002 (REQ-001) — Owner: reviewer — Dependency: TASK-001 — Evidence: approval note\n"
         )
 
+    def load_spec_metadata(self, spec_dir: Path) -> dict[str, Any]:
+        return self._load_metadata(spec_dir)
+
     def _load_metadata(self, spec_dir: Path) -> dict[str, Any]:
         return yaml.safe_load((spec_dir / "metadata.yaml").read_text(encoding="utf-8"))
 

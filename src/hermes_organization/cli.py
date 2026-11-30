@@ -354,7 +354,7 @@ def spec_list(project: Optional[str] = typer.Option(None, "--project")) -> None:
         if not specs_dir.exists():
             continue
         for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
-            metadata = service._load_metadata(spec_dir)
+            metadata = service.load_spec_metadata(spec_dir)
             table.add_row(metadata["spec_id"], metadata["project_id"], metadata["title"], metadata["status"], str(spec_dir.resolve()))
     console.print(table)
 
@@ -364,7 +364,7 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec_metadata(spec_dir)
         validation = service.validate_spec(spec_id, project_id=metadata["project_id"], spec_dir=spec_dir)
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
@@ -382,7 +382,7 @@ def spec_validate(spec_id: str, project: Optional[str] = typer.Option(None, "--p
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec_metadata(spec_dir)
         result = service.validate_spec(spec_id, project_id=metadata["project_id"], spec_dir=spec_dir)
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
@@ -397,7 +397,8 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec_metadata(spec_dir)
+        old_status = metadata["status"]
         service.transition_spec(spec_id, metadata["project_id"], to, actor=actor, note=note)
     except InvalidTransitionError as exc:
         _print_error(str(exc))
@@ -405,6 +406,7 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    typer.echo(f"{spec_id}: {old_status} -> {to}")
 
 
 @spec_app.command("approve")
@@ -412,13 +414,15 @@ def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), 
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec_metadata(spec_dir)
         if metadata["status"] != "ready_for_approval":
             raise SpecFactoryError("Approval is only allowed from ready_for_approval")
+        old_status = metadata["status"]
         service.transition_spec(spec_id, metadata["project_id"], "approved", actor=approver, note=note)
     except (ConfigurationError, SpecFactoryError, InvalidTransitionError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    typer.echo(f"{spec_id}: {old_status} -> approved")
 
 
 @spec_app.command("reject")
@@ -426,19 +430,26 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), n
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_spec_metadata(spec_dir)
         if metadata["status"] not in {"ready_for_approval", "under_review", "changes_requested"}:
             raise SpecFactoryError("Reject can only be applied to an active spec")
+        old_status = metadata["status"]
         service.transition_spec(spec_id, metadata["project_id"], "rejected", actor=approver, note=note)
     except (ConfigurationError, SpecFactoryError, InvalidTransitionError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    typer.echo(f"{spec_id}: {old_status} -> rejected")
 
 
 @spec_app.command("path")
 def spec_path(spec_id: str, project: Optional[str] = typer.Option(None, "--project")) -> None:
     service = _service()
-    typer.echo(str(_find_spec_dir(service, spec_id, project).resolve()))
+    try:
+        spec_dir = _find_spec_dir(service, spec_id, project)
+    except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    typer.echo(str(spec_dir.resolve()))
 
 
 def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[str]) -> Path:
@@ -447,11 +458,19 @@ def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[
         if not spec_dir.exists():
             raise FileNotFoundError(f"Unknown spec: {spec_id}")
         return spec_dir
-    for project_dir in service.storage.projects_dir.glob("*"):
-        candidate = project_dir / "specs" / spec_id
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError(f"Unknown spec: {spec_id}")
+    matches: list[Path] = []
+    projects_dir = service.storage.projects_dir
+    if projects_dir.is_dir():
+        for project_dir in sorted(p for p in projects_dir.iterdir() if p.is_dir()):
+            candidate = project_dir / "specs" / spec_id
+            if candidate.is_dir():
+                matches.append(candidate)
+    if not matches:
+        raise FileNotFoundError(f"Unknown spec: {spec_id}")
+    if len(matches) > 1:
+        names = ", ".join(m.parent.parent.name for m in matches)
+        raise SpecFactoryError(f"Spec {spec_id} exists in multiple projects ({names}); pass --project to choose one")
+    return matches[0]
 
 
 if __name__ == "__main__":

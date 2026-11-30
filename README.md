@@ -42,10 +42,10 @@ Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/
 - `hermes-org spec list [--project PROJECT]` — table of specs with ID, project, title, status and path. Precondition: none (an empty table is printed when there are no specs).
 - `hermes-org spec show SPEC-ID [--project PROJECT]` — show metadata, status and validation result of a spec. Precondition: the spec exists.
 - `hermes-org spec validate SPEC-ID [--project PROJECT]` — validate a spec and print the result as JSON; exit code 1 if invalid. Precondition: the spec exists.
-- `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1.
-- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec. Preconditions: the spec exists and its status is `ready_for_approval`.
-- `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
-- `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists.
+- `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1. On success prints `SPEC-ID: old -> new`.
+- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec. Preconditions: the spec exists and its status is `ready_for_approval`. On success prints `SPEC-ID: ready_for_approval -> approved`.
+- `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`. On success prints `SPEC-ID: old -> rejected`.
+- `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists; an unknown spec prints `Error: Unknown spec: ID` and exits 1. If the same spec ID exists in several projects, spec commands without `--project` fail with exit code 1 and ask you to pass `--project`.
 
 ### Phase 4 documents
 
