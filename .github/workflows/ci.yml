@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+
+      # Python version comes from .python-version; dependencies from uv.lock.
+      - name: Install dependencies
+        run: uv sync --locked --extra dev
+
+      # The suite is hermetic: it only uses the repo's config/, templates/ and
+      # schemas/ plus pytest tmp dirs. No ~/.hermes, tokens or network.
+      # Lint (ruff/mypy) is intentionally not enforced yet: the code does not
+      # pass them without non-formatter changes.
+      - name: Tests
+        run: uv run --locked --extra dev pytest -q
