@@ -150,6 +150,27 @@ def test_route_decide_unknown_workflow_prints_error_exit_1(tmp_path: Path) -> No
     _assert_clean_failure(_run_cli(["route", "decide", "--request", request], tmp_path), 1)
 
 
+def test_error_messages_with_rich_markup_are_printed_literally(tmp_path: Path) -> None:
+    # An unmatched closing tag would make Rich raise MarkupError if the message were parsed as markup.
+    name = "bad[/red]"
+    result = _run_cli(["route", "decide", "--workflow", name, "--task-type", "x", "--complexity", "low", "--risk", "low", "--budget", "1"], tmp_path)
+    _assert_clean_failure(result, 1)
+    assert name in result.stdout.replace("\n", "") + result.stderr.replace("\n", "")
+    assert "MarkupError" not in result.stdout + result.stderr
+    for args in (["route", "show", name], ["route", "explain", name], ["costs", "show", name], ["spec", "show", name], ["spec", "path", name], ["spec", "validate", name], ["spec", "transition", name, "--to", "approved"]):
+        failed = _run_cli(args, tmp_path)
+        _assert_clean_failure(failed, 1)
+        assert name in failed.stdout.replace("\n", "") + failed.stderr.replace("\n", ""), args
+
+
+def test_user_text_with_rich_markup_is_not_swallowed_in_tables(tmp_path: Path) -> None:
+    created = _run_cli(["spec", "create", "--project", "hermes-organization", "--title", "T [/red] [bold]x[/bold]", "--request", "Add a thing"], tmp_path)
+    assert created.returncode == 0, created.stderr
+    listed = _run_cli(["spec", "list"], tmp_path)
+    assert listed.returncode == 0, listed.stderr
+    assert "[/red]" in listed.stdout and "[bold]x[/bold]" in listed.stdout
+
+
 def _json_ok(args: list[str], tmp_path: Path) -> dict[str, object]:
     result = _run_cli(args, tmp_path)
     assert result.returncode == 0, result.stderr
@@ -191,11 +212,18 @@ def test_doctor_reports_resolved_root_and_config_dir(tmp_path: Path) -> None:
     assert f"root: {tmp_path.resolve()}" in text.stdout.replace("\n", "")
 
 
+def _stored_artifact(tmp_path: Path, run_id: str) -> dict[str, object]:
+    return json.loads((tmp_path / "runtime" / "runs" / run_id / "artifact.json").read_text(encoding="utf-8"))
+
+
 _INLINE = ["route", "decide", "--workflow", "spec_factory", "--task-type", "implementation", "--complexity", "complex", "--risk", "medium", "--budget", "medium"]
 
 
 def test_new_runs_do_not_claim_budget_was_evaluated(tmp_path: Path) -> None:
     run_id = _json_ok([*_INLINE, "--json"], tmp_path)["run_id"]
+    # Read the stored artifact: 'route explain' relabels a persisted within_budget on read.
+    stored = _stored_artifact(tmp_path, run_id)
+    assert stored["routing_decision"]["budget_evaluation"]["status"] == "not_evaluated"
     explain = _json_ok(["route", "explain", run_id, "--json"], tmp_path)
     assert explain["budget_evaluation"]["status"] == "not_evaluated"
     assert explain["request"]["budget_usd"] == "medium"
@@ -219,7 +247,18 @@ def test_inline_and_request_decisions_share_the_same_shape(tmp_path: Path) -> No
     inline_id = _json_ok([*inline, "--json"], tmp_path)["run_id"]
     request = json.dumps({"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": "0.25", "fallback_allowed": False})
     request_id = _json_ok(["route", "decide", "--request", request, "--json"], tmp_path)["run_id"]
-    first = _json_ok(["route", "show", inline_id, "--json"], tmp_path)["route"]
-    second = _json_ok(["route", "show", request_id, "--json"], tmp_path)["route"]
-    assert set(first) == set(second)
-    assert first["budget_evaluation"] == second["budget_evaluation"]
+    # Compare the stored artifacts, not the normalized read views.
+    first = _stored_artifact(tmp_path, inline_id)
+    second = _stored_artifact(tmp_path, request_id)
+    # Fields the CLI inputs define for both paths; each stored request must carry all of them.
+    shared = {"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "budget_usd": "0.25"}
+    for artifact in (first, second):
+        assert shared.items() <= artifact["request"].items()
+        # The request embedded in the decision is the stored request.
+        assert artifact["routing_decision"]["request"] == artifact["request"]
+    first_decision = {k: v for k, v in first["routing_decision"].items() if k != "request"}
+    second_decision = {k: v for k, v in second["routing_decision"].items() if k != "request"}
+    assert first_decision == second_decision
+    assert first["costs"] == second["costs"]
+    assert first_decision["budget_evaluation"] == {"budget_usd": "0.25", "status": "not_evaluated"}
+    assert first_decision["fallback_policy"] == {"fallback_allowed": False}

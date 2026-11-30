@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from hermes_organization.artifacts import RunArtifact, RunArtifactStore
@@ -39,7 +40,8 @@ def _run_store() -> RunArtifactStore:
 
 
 def _print_error(message: str) -> None:
-    console.print(f"[bold red]Error:[/bold red] {message}")
+    # escape: messages embed user/config text that may contain "[/x]", which Rich would parse as markup.
+    console.print(f"[bold red]Error:[/bold red] {escape(message)}")
 
 
 def _json(data: object) -> None:
@@ -226,10 +228,10 @@ def route_decide(
     if json_output:
         _json(output)
     else:
-        console.print(f"run_id: {run_id}")
-        console.print(f"provider: {decision_dict['provider_id']}")
-        console.print(f"model_class: {decision_dict['model_class']}")
-        console.print(f"model_name: {decision_dict['model_name']}")
+        console.print(f"run_id: {run_id}", markup=False)
+        console.print(f"provider: {decision_dict['provider_id']}", markup=False)
+        console.print(f"model_class: {decision_dict['model_class']}", markup=False)
+        console.print(f"model_name: {decision_dict['model_name']}", markup=False)
         # markup=False: paths may contain "[...]" which Rich would swallow as markup.
         console.print(f"routing_status: {output['routing_status']}", markup=False, soft_wrap=True)
         console.print(f"execution_status: {output['execution_status']}", markup=False, soft_wrap=True)
@@ -313,9 +315,9 @@ def route_registries(json_output: bool = typer.Option(False, "--json", help="Emi
     for column in ["Type", "ID", "Enabled", "Provider / Status"]:
         table.add_column(column)
     for pid, record in providers.items():
-        table.add_row("provider", pid, str(record.enabled), record.status)
+        table.add_row("provider", escape(pid), str(record.enabled), escape(record.status))
     for mid, record in models.items():
-        table.add_row("model", mid, str(record.enabled), f"{record.provider}:{record.model}")
+        table.add_row("model", escape(mid), str(record.enabled), escape(f"{record.provider}:{record.model}"))
     console.print(table)
 
 
@@ -384,7 +386,7 @@ def spec_create(project: str = typer.Option(..., "--project"), title: str = type
     except (ConfigurationError, SpecFactoryError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
-    console.print(spec.spec_id)
+    console.print(spec.spec_id, markup=False)
 
 
 @spec_app.command("list")
@@ -408,7 +410,7 @@ def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_out
     for column in ["Spec ID", "Project", "Title", "Status", "Path"]:
         table.add_column(column)
     for row in rows:
-        table.add_row(row["spec_id"], row["project_id"], row["title"], row["status"], row["path"])
+        table.add_row(*(escape(str(row[key])) for key in ("spec_id", "project_id", "title", "status", "path")))
     console.print(table)
 
 
@@ -426,11 +428,11 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
     if json_output:
         _json({"spec_id": spec_id, **dict(fields)})
         return
-    table = Table(title=f"Specification {spec_id}")
+    table = Table(title=escape(f"Specification {spec_id}"))
     for column in ["Field", "Value"]:
         table.add_column(column)
     for field, value in fields:
-        table.add_row(field, value)
+        table.add_row(field, escape(value))
     console.print(table)
 
 
