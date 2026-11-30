@@ -18,6 +18,7 @@ Phase 4C closes the CLI semantics gap by making `route decide`, `route explain`,
 ## Related documents
 
 - [Phase 4 traceability](phase-4-traceability.md) (canonical)
+- [Phase 4B traceability](phase-4b-traceability.md) (historical only)
 - [Phase 4C gap analysis](phase-4c-gap-analysis.md)
 
 Key constraints preserved:

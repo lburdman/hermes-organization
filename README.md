@@ -47,6 +47,14 @@ Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/
 - `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
 - `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists.
 
+### Phase 4 documents
+
+The command lists in this README, in `docs/phase-4-result.md` and in `docs/phase-4-traceability.md` must stay in sync with the registered `route` and `costs` commands; `tests/test_readme_commands.py` checks this.
+
+- [Phase 4 result](docs/phase-4-result.md) — command surface and constraints.
+- [Phase 4 traceability](docs/phase-4-traceability.md) — canonical requirement-to-test mapping.
+- [Phase 4B traceability](docs/phase-4b-traceability.md) — historical only; superseded by the canonical document where they differ.
+
 ### Example: route, explain and account for a run
 
 ```bash
