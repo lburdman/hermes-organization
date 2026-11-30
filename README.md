@@ -5,14 +5,61 @@ Hermes Organization provides the external organization and workflow layer for He
 ## Added in Phase 4
 
 - Provider and model registries loaded from `config/providers.yaml` and `config/models.yaml`
-- Deterministic routing via `hermes-org route show`
-- Cost ledger summary via `hermes-org costs show`
-- Run artifacts for routing and cost results
+- Deterministic routing via `hermes-org route decide` (inspect results with `hermes-org route show` / `hermes-org route explain`)
+- Cost ledger inspection via `hermes-org costs show` and `hermes-org costs summary`
+- Run artifacts for routing and cost results, persisted under `runtime/runs/<RUN-ID>/`
 - Budget configuration in `config/budgets.yaml`
 
 ## CLI
 
-- `hermes-org doctor`
-- `hermes-org route show --workflow ... --task-type ... --complexity ... --risk ... --budget ...`
-- `hermes-org costs show --workflow ... --task-type ... --complexity ... --risk ... --budget ... --prompt-tokens ... --completion-tokens ...`
-- Existing `hermes-org spec` commands remain available
+Run `hermes-org --help` (or `hermes-org <group> --help`) for the full option list. Commands read configuration from `config/` and persist data under the directory named by the `HERMES_ORG_ROOT` environment variable (default: the current directory), so run them from the repository root or set `HERMES_ORG_ROOT`.
+
+Routing never calls a provider: `route decide` only records a decision (`execution_status: not_started`, `provider_called: false`, costs `null`).
+
+### Health
+
+- `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error.
+
+### Routing
+
+- `hermes-org route decide` — make a deterministic routing decision and persist it as a new run (prints `run_id`). Provide **either** all of `--workflow`, `--task-type`, `--complexity`, `--risk`, `--budget` **or** a request via `--request` (a JSON object string, or plain text) / `--request-file PATH` (`.json`, otherwise YAML). A request must contain the keys `project_id`, `workflow_id`, `task_type`, `complexity`, `risk`, `privacy`, `context_size`, `required_tools`, `budget_usd`, `fallback_allowed`. Add `--json` for machine-readable output (including `artifact_path`). Precondition: valid routing config in `config/`; fails if neither form is fully supplied. Writes `runtime/runs/<RUN-ID>/`.
+- `hermes-org route show RUN-ID` — print the persisted routing decision for a run. Precondition: the run exists under `runtime/runs/<RUN-ID>/` (created by `route decide`); otherwise `Unknown run` and exit code 1.
+- `hermes-org route explain RUN-ID` — show the request, selected route, rejected candidates, budget evaluation, fallback policy and cost status of a run (`--json` for plain JSON). Precondition: same persisted run as `route show`.
+- `hermes-org route providers` — list registered providers with enabled/configured state, eligibility and capabilities (`--json` available). Precondition: `config/providers.yaml`.
+- `hermes-org route models` — list model classes with provider, model, enabled state and allowed task types (`--json` available). Precondition: `config/models.yaml`.
+- `hermes-org route registries` — combined table of providers and model classes. Precondition: `config/providers.yaml` and `config/models.yaml`.
+
+### Costs
+
+- `hermes-org costs show RUN-ID` — show the cost record of one run: execution status, whether a provider was called, estimated/actual cost (`--json` available). Precondition: the run was persisted earlier by `route decide`; otherwise `Unknown run` and exit code 1.
+- `hermes-org costs summary` — aggregate all persisted runs under `runtime/runs/` (counts, cost totals, provider / model class / project / workflow breakdowns, first and last timestamps). Optional filters `--project`, `--provider`, `--workflow`; `--json` available. Precondition: none strictly (with no runs the totals are zero), but it only sees runs created by `route decide`. `--project` matches the `project_id` of the run's request, which only exists for runs decided with `--request`/`--request-file`.
+
+### Specifications
+
+Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/` in `HERMES_ORG_ROOT`. Where a command accepts `--project` it is optional and narrows the lookup; without it every project is searched.
+
+- `hermes-org spec create --project PROJECT --title TITLE (--request TEXT | --request-file PATH)` — create a spec and print its ID. Exactly one of `--request` / `--request-file` is required; `--created-by` defaults to `human`. Precondition: `PROJECT` is defined in `config/projects.yaml`.
+- `hermes-org spec list [--project PROJECT]` — table of specs with ID, project, title, status and path. Precondition: none (an empty table is printed when there are no specs).
+- `hermes-org spec show SPEC-ID [--project PROJECT]` — show metadata, status and validation result of a spec. Precondition: the spec exists.
+- `hermes-org spec validate SPEC-ID [--project PROJECT]` — validate a spec and print the result as JSON; exit code 1 if invalid. Precondition: the spec exists.
+- `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1.
+- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec. Preconditions: the spec exists and its status is `ready_for_approval`.
+- `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
+- `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists.
+
+### Example: route, explain and account for a run
+
+```bash
+# 1. Record a routing decision; note the run_id in the output (run-xxxxxxxxxxxx)
+hermes-org route decide --workflow spec_factory --task-type implementation \
+  --complexity complex --risk medium --budget medium --json
+
+# 2. Explain why that route was chosen (uses runtime/runs/<RUN-ID>/)
+hermes-org route explain run-xxxxxxxxxxxx
+
+# 3. Inspect the cost record of that run
+hermes-org costs show run-xxxxxxxxxxxx
+
+# 4. Aggregate every persisted run, optionally filtered
+hermes-org costs summary --workflow spec_factory --json
+```
