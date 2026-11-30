@@ -54,6 +54,7 @@ The command lists in this README, in `docs/phase-4-result.md` and in `docs/phase
 - [Phase 4 result](docs/phase-4-result.md) — command surface and constraints.
 - [Phase 4 traceability](docs/phase-4-traceability.md) — canonical requirement-to-test mapping.
 - [Phase 4B traceability](docs/phase-4b-traceability.md) — historical only; superseded by the canonical document where they differ.
+- [CLI friction audit](docs/cli-friction-audit.md) — short list of proposed command-flow improvements (not yet implemented).
 
 ### Example: route, explain and account for a run
 

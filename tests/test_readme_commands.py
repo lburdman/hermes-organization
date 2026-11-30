@@ -75,6 +75,15 @@ def test_historical_phase4b_doc_mentions_no_removed_commands() -> None:
     assert not obsolete, f"docs/phase-4b-traceability.md mentions removed commands: {sorted(obsolete)}"
 
 
+def test_friction_audit_is_linked_and_only_names_real_commands() -> None:
+    audit = DOCS / "cli-friction-audit.md"
+    assert "docs/cli-friction-audit.md" in README.read_text(encoding="utf-8")
+    registered = set(_command_paths(typer.main.get_command(app)))
+    text = audit.read_text(encoding="utf-8")
+    mentioned = {" ".join(m) for m in re.findall(r"`(route|costs|spec) ([a-z]+)[ `]", text)}
+    assert mentioned <= registered, f"audit mentions unknown commands: {sorted(mentioned - registered)}"
+
+
 def test_readme_links_phase4_docs_and_marks_4b_historical() -> None:
     readme = README.read_text(encoding="utf-8")
     assert "docs/phase-4-result.md" in readme
