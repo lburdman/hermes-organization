@@ -209,6 +209,10 @@ class SpecFactoryService:
     def _load_metadata(self, spec_dir: Path) -> dict[str, Any]:
         return yaml.safe_load((spec_dir / "metadata.yaml").read_text(encoding="utf-8"))
 
+    def load_spec(self, spec_dir: Path) -> dict[str, Any]:
+        """Return the metadata of the spec stored in ``spec_dir`` (public API)."""
+        return self._load_metadata(spec_dir)
+
     def validate_spec(self, spec_id: str, project_id: str | None = None, spec_dir: Path | None = None) -> SpecificationValidationResult:
         if spec_dir is None:
             if not project_id:

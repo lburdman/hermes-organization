@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
+import yaml
 from typer.testing import CliRunner
 
 from hermes_organization import cli as cli_module
-from hermes_organization.specs.service import SpecFactoryService
+from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
 
 runner = CliRunner()
 
@@ -89,6 +91,41 @@ def test_cli_approve_requires_ready_state(monkeypatch, tmp_path: Path) -> None:
     assert result.exit_code != 0
 
 
+def _create_spec(service: SpecFactoryService) -> str:
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"])
+    return created.stdout.strip().splitlines()[-1]
+
+
+def test_cli_transition_prints_confirmation(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    old_status = service._load_metadata(service.storage.project_specs_dir("hermes-organization") / spec_id)["status"]
+    result = runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "researching"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == f"{spec_id}: {old_status} -> researching"
+
+
+def test_cli_approve_and_reject_print_confirmation(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    approved_id = _create_spec(service)
+    rejected_id = _create_spec(service)
+    for spec_id in (approved_id, rejected_id):
+        spec_dir = service.storage.project_specs_dir("hermes-organization") / spec_id
+        metadata = service._load_metadata(spec_dir)
+        metadata["open_questions"] = []
+        (spec_dir / "metadata.yaml").write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
+        for state in ("researching", "under_review", "ready_for_approval"):
+            assert runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", state]).exit_code == 0
+    approve = runner.invoke(cli_module.app, ["spec", "approve", approved_id, "--approver", "Lucas Burdman"])
+    assert approve.exit_code == 0
+    assert approve.stdout.strip() == f"{approved_id}: ready_for_approval -> approved"
+    reject = runner.invoke(cli_module.app, ["spec", "reject", rejected_id, "--approver", "Lucas Burdman"])
+    assert reject.exit_code == 0
+    assert reject.stdout.strip() == f"{rejected_id}: ready_for_approval -> rejected"
+
+
 def test_cli_reject_unknown_project(monkeypatch, tmp_path: Path) -> None:
     service = _service(tmp_path)
     monkeypatch.setattr(cli_module, "_service", lambda: service)
@@ -101,3 +138,56 @@ def test_cli_reject_unknown_spec(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cli_module, "_service", lambda: service)
     result = runner.invoke(cli_module.app, ["spec", "show", "SPEC-20260613-001-missing"])
     assert result.exit_code != 0
+
+
+def test_cli_spec_path_unknown_spec_prints_error_without_traceback(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    for args in (["spec", "path", "SPEC-20260613-001-missing"], ["spec", "path", "SPEC-20260613-001-missing", "--project", "demo"]):
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 1
+        assert "Unknown spec" in result.output
+        assert not isinstance(result.exception, FileNotFoundError)
+
+
+def _make_ready_for_approval(service: SpecFactoryService, spec_id: str) -> None:
+    spec_dir = service.storage.project_specs_dir("hermes-organization") / spec_id
+    metadata = service.load_spec(spec_dir)
+    metadata["open_questions"] = []
+    (spec_dir / "metadata.yaml").write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
+    for state in ("researching", "under_review", "ready_for_approval"):
+        assert runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", state]).exit_code == 0
+
+
+def test_cli_actor_alias_for_create_approve_and_reject(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "T", "--request", "R", "--actor", "alice"])
+    assert created.exit_code == 0, created.output
+    spec_id = created.stdout.strip().splitlines()[-1]
+    metadata = service.load_spec(tmp_path / "projects" / "hermes-organization" / "specs" / spec_id)
+    assert "alice" in yaml.safe_dump(metadata)
+    _make_ready_for_approval(service, spec_id)
+    approve = runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--actor", "bob"])
+    assert approve.exit_code == 0, approve.output
+    assert approve.stdout.strip().endswith("-> approved")
+    other = _create_spec(service)
+    _make_ready_for_approval(service, other)
+    reject = runner.invoke(cli_module.app, ["spec", "reject", other, "--actor", "bob"])
+    assert reject.exit_code == 0, reject.output
+
+
+def test_cli_spec_in_several_projects_is_ambiguous_without_project(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    shutil.copytree(tmp_path / "projects" / "hermes-organization" / "specs" / spec_id, tmp_path / "projects" / "another" / "specs" / spec_id)
+    for args in (["spec", "show", spec_id], ["spec", "path", spec_id], ["spec", "validate", spec_id], ["spec", "transition", spec_id, "--to", "researching"]):
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 1, args
+        assert "--project" in result.output
+        assert "another" in result.output and "hermes-organization" in result.output
+        assert not isinstance(result.exception, SpecFactoryError)
+    ok = runner.invoke(cli_module.app, ["spec", "path", spec_id, "--project", "another"])
+    assert ok.exit_code == 0
+    assert "another" in ok.stdout
