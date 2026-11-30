@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 from typing import Optional
 from uuid import uuid4
@@ -28,6 +29,9 @@ app.add_typer(costs_app, name="costs")
 console = Console()
 
 BUDGET_NOT_EVALUATED = "not_evaluated"
+
+# Request fields the inline flags cannot set; stored so inline and --request runs share one shape.
+INLINE_REQUEST_DEFAULTS: dict[str, object] = {"privacy": "internal", "context_size": "small", "required_tools": [], "fallback_allowed": False}
 
 
 def _service() -> SpecFactoryService:
@@ -210,7 +214,7 @@ def route_decide(
     else:
         if None in {workflow, task_type, complexity, risk, budget}:
             raise typer.BadParameter("either request file/request or inline arguments are required")
-        payload = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
+        payload = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget, **deepcopy(INLINE_REQUEST_DEFAULTS)}
         if project:
             payload["project_id"] = project
     try:
@@ -278,7 +282,8 @@ def route_providers(json_output: bool = typer.Option(False, "--json", help="Emit
     for column in ["ID", "Enabled", "Configured", "Eligibility", "Reason", "Credential source", "Capabilities"]:
         table.add_column(column)
     for row in rows:
-        table.add_row(row["provider_id"], str(row["enabled"]), str(row["configured"]), row["eligibility"], str(row["ineligibility_reason"] or ""), row["credential_source"], ", ".join(row["capabilities"]))
+        # escape: provider values come from the registry/config and may contain "[/x]", which Rich would parse as markup.
+        table.add_row(*(escape(str(value)) for value in (row["provider_id"], row["enabled"], row["configured"], row["eligibility"], row["ineligibility_reason"] or "", row["credential_source"], ", ".join(row["capabilities"]))))
     console.print(table)
 
 
@@ -295,7 +300,8 @@ def route_models(json_output: bool = typer.Option(False, "--json", help="Emit ma
     for column in ["Class", "Enabled", "Provider", "Model", "Max tokens", "Task types"]:
         table.add_column(column)
     for row in rows:
-        table.add_row(row["model_class"], str(row["enabled"]), row["provider"], row["model"], str(row["max_output_tokens"]), ", ".join(row["allowed_task_types"]))
+        # escape: model values come from the registry/config and may contain "[/x]", which Rich would parse as markup.
+        table.add_row(*(escape(str(value)) for value in (row["model_class"], row["enabled"], row["provider"], row["model"], row["max_output_tokens"], ", ".join(row["allowed_task_types"]))))
     console.print(table)
 
 

@@ -247,18 +247,107 @@ def test_inline_and_request_decisions_share_the_same_shape(tmp_path: Path) -> No
     inline_id = _json_ok([*inline, "--json"], tmp_path)["run_id"]
     request = json.dumps({"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": "0.25", "fallback_allowed": False})
     request_id = _json_ok(["route", "decide", "--request", request, "--json"], tmp_path)["run_id"]
-    # Compare the stored artifacts, not the normalized read views.
+    # Compare the complete stored artifacts, not the normalized read views.
     first = _stored_artifact(tmp_path, inline_id)
     second = _stored_artifact(tmp_path, request_id)
-    # Fields the CLI inputs define for both paths; each stored request must carry all of them.
-    shared = {"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "budget_usd": "0.25"}
     for artifact in (first, second):
-        assert shared.items() <= artifact["request"].items()
         # The request embedded in the decision is the stored request.
         assert artifact["routing_decision"]["request"] == artifact["request"]
-    first_decision = {k: v for k, v in first["routing_decision"].items() if k != "request"}
-    second_decision = {k: v for k, v in second["routing_decision"].items() if k != "request"}
-    assert first_decision == second_decision
-    assert first["costs"] == second["costs"]
-    assert first_decision["budget_evaluation"] == {"budget_usd": "0.25", "status": "not_evaluated"}
-    assert first_decision["fallback_policy"] == {"fallback_allowed": False}
+    # Only the values that legitimately differ per run are dropped, by explicit top-level path; the nested
+    # structures (including the whole request, empty dicts and every default) are compared as stored.
+    per_run_fields = ("run_id", "created_at")
+    for artifact in (first, second):
+        for field in per_run_fields:
+            assert artifact.pop(field)
+    assert first == second
+    # The defaults the inline path fills in must be the ones the --request path was given.
+    assert first["request"] == {
+        "project_id": "hermes-organization",
+        "workflow_id": "system_diagnostic",
+        "task_type": "classification",
+        "complexity": "low",
+        "risk": "low",
+        "privacy": "internal",
+        "context_size": "small",
+        "required_tools": [],
+        "budget_usd": "0.25",
+        "fallback_allowed": False,
+    }
+    assert first["routing_decision"]["budget_evaluation"] == {"budget_usd": "0.25", "status": "not_evaluated"}
+    assert first["routing_decision"]["fallback_policy"] == {"fallback_allowed": False}
+
+
+def test_equivalence_comparison_detects_a_drifted_default(tmp_path: Path) -> None:
+    inline = ["route", "decide", "--workflow", "system_diagnostic", "--task-type", "classification", "--complexity", "low", "--risk", "low", "--budget", "0.25", "--project", "hermes-organization"]
+    inline_id = _json_ok([*inline, "--json"], tmp_path)["run_id"]
+    request = json.dumps({"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "confidential", "context_size": "small", "required_tools": [], "budget_usd": "0.25", "fallback_allowed": False})
+    request_id = _json_ok(["route", "decide", "--request", request, "--json"], tmp_path)["run_id"]
+    first = _stored_artifact(tmp_path, inline_id)
+    second = _stored_artifact(tmp_path, request_id)
+    for artifact in (first, second):
+        del artifact["run_id"], artifact["created_at"]
+    assert first != second
+
+
+def _hostile_config(tmp_path: Path) -> Path:
+    config = tmp_path / "config"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "config", config)
+    (config / "models.yaml").write_text(
+        """version: 1
+model_classes:
+  "bad[/red]":
+    description: d
+    provider: "prov[/blue]"
+    model: "bad[/red]"
+    enabled: true
+    max_output_tokens: 10
+    allowed_task_types: ["task[/green]", "[bold]x"]
+  trailing_backslash:
+    description: d
+    provider: openai
+    model: 'model\\'
+    enabled: true
+    max_output_tokens: 10
+    allowed_task_types: [planning]
+""",
+        encoding="utf-8",
+    )
+    (config / "providers.yaml").write_text(
+        """version: 1
+providers:
+  "prov[/blue]":
+    enabled: true
+    managed_by: "mgr[/yellow]"
+    status: "st[/magenta]"
+    purpose: ["cap[/cyan]", "[bold]y"]
+""",
+        encoding="utf-8",
+    )
+    return config
+
+
+def test_registry_tables_print_markup_like_values_literally(tmp_path: Path, monkeypatch) -> None:
+    from typer.testing import CliRunner
+
+    from hermes_organization import cli, routing
+
+    monkeypatch.setattr(routing, "CONFIG_DIR", _hostile_config(tmp_path))
+    monkeypatch.setenv("HERMES_ORG_ROOT", str(tmp_path))
+    monkeypatch.setattr(cli.console, "width", 400)
+    runner = CliRunner()
+    models = runner.invoke(cli.app, ["route", "models"])
+    assert models.exit_code == 0, models.output
+    assert isinstance(models.exception, (type(None), SystemExit))
+    rows = [line for line in models.output.splitlines() if "bad[/red]" in line]
+    # The class key AND the actual model value both carry the literal; the Model cell is checked on its own.
+    assert rows and rows[0].count("bad[/red]") == 2
+    assert "prov[/blue]" in models.output and "task[/green], [bold]x" in models.output
+    assert any("trailing_backslash" in line and "model\\" in line for line in models.output.splitlines())
+    providers = runner.invoke(cli.app, ["route", "providers"])
+    assert providers.exit_code == 0, providers.output
+    assert isinstance(providers.exception, (type(None), SystemExit))
+    for literal in ("prov[/blue]", "mgr[/yellow]", "st[/magenta]","cap[/cyan], [bold]y"):
+        assert literal in providers.output
+    registries = runner.invoke(cli.app, ["route", "registries"])
+    assert registries.exit_code == 0, registries.output
+    assert "bad[/red]" in registries.output and "prov[/blue]:bad[/red]" in registries.output
