@@ -433,6 +433,7 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
         metadata = service._load_metadata(spec_dir)
+        old_status = metadata["status"]
         service.transition_spec(spec_id, metadata["project_id"], to, actor=actor, note=note)
     except InvalidTransitionError as exc:
         _print_error(str(exc))
@@ -440,6 +441,7 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    typer.echo(f"{spec_id}: {old_status} -> {to}")
 
 
 @spec_app.command("approve")
@@ -454,6 +456,7 @@ def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), 
     except (ConfigurationError, SpecFactoryError, InvalidTransitionError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    typer.echo(f"{spec_id}: {metadata['status']} -> approved")
 
 
 @spec_app.command("reject")
@@ -468,6 +471,7 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), n
     except (ConfigurationError, SpecFactoryError, InvalidTransitionError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    typer.echo(f"{spec_id}: {metadata['status']} -> rejected")
 
 
 @spec_app.command("path")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
 from typer.testing import CliRunner
 
 from hermes_organization import cli as cli_module
@@ -87,6 +88,41 @@ def test_cli_approve_requires_ready_state(monkeypatch, tmp_path: Path) -> None:
     spec_id = created.stdout.strip().splitlines()[-1]
     result = runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--approver", "Lucas Burdman"])
     assert result.exit_code != 0
+
+
+def _create_spec(service: SpecFactoryService) -> str:
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"])
+    return created.stdout.strip().splitlines()[-1]
+
+
+def test_cli_transition_prints_confirmation(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    old_status = service._load_metadata(service.storage.project_specs_dir("hermes-organization") / spec_id)["status"]
+    result = runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "researching"])
+    assert result.exit_code == 0
+    assert result.stdout.strip() == f"{spec_id}: {old_status} -> researching"
+
+
+def test_cli_approve_and_reject_print_confirmation(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    approved_id = _create_spec(service)
+    rejected_id = _create_spec(service)
+    for spec_id in (approved_id, rejected_id):
+        spec_dir = service.storage.project_specs_dir("hermes-organization") / spec_id
+        metadata = service._load_metadata(spec_dir)
+        metadata["open_questions"] = []
+        (spec_dir / "metadata.yaml").write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
+        for state in ("researching", "under_review", "ready_for_approval"):
+            assert runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", state]).exit_code == 0
+    approve = runner.invoke(cli_module.app, ["spec", "approve", approved_id, "--approver", "Lucas Burdman"])
+    assert approve.exit_code == 0
+    assert approve.stdout.strip() == f"{approved_id}: ready_for_approval -> approved"
+    reject = runner.invoke(cli_module.app, ["spec", "reject", rejected_id, "--approver", "Lucas Burdman"])
+    assert reject.exit_code == 0
+    assert reject.stdout.strip() == f"{rejected_id}: ready_for_approval -> rejected"
 
 
 def test_cli_reject_unknown_project(monkeypatch, tmp_path: Path) -> None:
