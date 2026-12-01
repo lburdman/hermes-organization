@@ -159,10 +159,10 @@ class SpecFactoryService:
         }
         for name, content in files.items():
             (spec_dir / name).write_text(content, encoding="utf-8")
-        validation = self.validate_spec(spec_dir.name, project_id=metadata["project_id"], spec_dir=spec_dir)
-        (spec_dir / "validation.json").write_text(json.dumps(validation.to_dict(), indent=2), encoding="utf-8")
         history = spec_dir / "state-history.jsonl"
         history.write_text(json.dumps({"state": "draft", "at": metadata["created_at"], "actor": metadata["created_by"], "note": "created"}) + "\n", encoding="utf-8")
+        validation = self.validate_spec(spec_dir.name, project_id=metadata["project_id"], spec_dir=spec_dir)
+        (spec_dir / "validation.json").write_text(json.dumps(validation.to_dict(), indent=2), encoding="utf-8")
 
     def _render_brief(self, request: str, **ctx: Any) -> str:
         return (
@@ -243,6 +243,74 @@ class SpecFactoryService:
             entries.append(entry)
         return entries
 
+    def _check_history(self, spec_dir: Path, status: Any) -> tuple[list[ValidationIssue], list[ValidationIssue]]:
+        """Check ``state-history.jsonl`` and return ``(errors, warnings)``.
+
+        Never raises for bad file contents: every problem becomes an issue.
+        """
+        history_path = spec_dir / "state-history.jsonl"
+        errors: list[ValidationIssue] = []
+        warnings: list[ValidationIssue] = []
+        try:
+            text = history_path.read_bytes().decode("utf-8")
+        except FileNotFoundError:
+            warnings.append(ValidationIssue("warning", "State history file is missing: state-history.jsonl", "state-history.jsonl"))
+            return errors, warnings
+        except UnicodeDecodeError as exc:
+            errors.append(ValidationIssue("error", f"State history is not valid UTF-8 ({exc.reason})", "state-history.jsonl"))
+            return errors, warnings
+        except OSError as exc:
+            errors.append(ValidationIssue("error", f"State history cannot be read: {exc.strerror or type(exc).__name__}", "state-history.jsonl"))
+            return errors, warnings
+
+        def reject_constant(name: str) -> Any:
+            raise ValueError(f"invalid JSON constant {name}")
+
+        previous_state: str | None = None
+        last_state: str | None = None
+        last_line_ok = False
+        seen = False
+        for number, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            seen = True
+            last_line_ok = False
+            try:
+                entry = json.loads(line, parse_constant=reject_constant)
+            except (ValueError, RecursionError) as exc:
+                reason = "too deeply nested" if isinstance(exc, RecursionError) else str(exc)
+                errors.append(ValidationIssue("error", f"State history line {number} is not valid JSON ({reason})", "state-history.jsonl"))
+                continue
+            if not isinstance(entry, dict):
+                errors.append(ValidationIssue("error", f"State history line {number} is not a JSON object", "state-history.jsonl"))
+                continue
+            state = entry.get("state")
+            if not isinstance(state, str) or not state:
+                errors.append(ValidationIssue("error", f"State history line {number} has no 'state' field", "state-history.jsonl"))
+                continue
+            if previous_state is not None and state not in ALLOWED_TRANSITIONS.get(previous_state, set()):
+                errors.append(
+                    ValidationIssue(
+                        "error",
+                        f"State history line {number} has an inconsistent transition: {previous_state} -> {state}",
+                        "state-history.jsonl",
+                    )
+                )
+            previous_state = state
+            last_state = state
+            last_line_ok = True
+        if not seen:
+            errors.append(ValidationIssue("error", "State history is empty", "state-history.jsonl"))
+        elif last_line_ok and last_state != status:
+            errors.append(
+                ValidationIssue(
+                    "error",
+                    f"State history last state '{last_state}' does not match metadata status '{status}'",
+                    "state-history.jsonl",
+                )
+            )
+        return errors, warnings
+
     def validate_spec(self, spec_id: str, project_id: str | None = None, spec_dir: Path | None = None) -> SpecificationValidationResult:
         if spec_dir is None:
             if not project_id:
@@ -308,17 +376,10 @@ class SpecFactoryService:
         if metadata.get("status") == "approved" and not metadata.get("approval"):
             errors.append(ValidationIssue("error", "Approval metadata missing"))
 
-        history_path = spec_dir / "state-history.jsonl"
-        if history_path.exists():
-            history_lines = [line for line in history_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-            if not history_lines:
-                errors.append(ValidationIssue("error", "State history is empty"))
-            else:
-                history = [json.loads(line) for line in history_lines]
-                for previous, current in zip(history, history[1:]):
-                    if current["state"] not in ALLOWED_TRANSITIONS.get(previous["state"], set()):
-                        errors.append(ValidationIssue("error", "State history is inconsistent"))
-        checks.append({"name": "history", "passed": True})
+        history_errors, history_warnings = self._check_history(spec_dir, metadata.get("status"))
+        errors.extend(history_errors)
+        warnings.extend(history_warnings)
+        checks.append({"name": "history", "passed": not history_errors})
 
         valid = not errors
         result = SpecificationValidationResult(valid, validated_at, metadata["spec_id"], errors, warnings, checks)
