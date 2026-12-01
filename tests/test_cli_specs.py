@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -191,3 +192,88 @@ def test_cli_spec_in_several_projects_is_ambiguous_without_project(monkeypatch, 
     ok = runner.invoke(cli_module.app, ["spec", "path", spec_id, "--project", "another"])
     assert ok.exit_code == 0
     assert "another" in ok.stdout
+
+
+def _spec_dir(tmp_path: Path, spec_id: str, project: str = "hermes-organization") -> Path:
+    return tmp_path / "projects" / project / "specs" / spec_id
+
+
+def test_cli_spec_history_after_create_transition_and_approve(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    created = runner.invoke(cli_module.app, ["spec", "history", spec_id])
+    assert created.exit_code == 0, created.output
+    assert "draft" in created.stdout and "created" in created.stdout
+    _make_ready_for_approval(service, spec_id)
+    assert runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--approver", "alice", "--note", "looks good"]).exit_code == 0
+    result = runner.invoke(cli_module.app, ["spec", "history", spec_id, "--project", "hermes-organization"])
+    assert result.exit_code == 0, result.output
+    for text in ("draft", "researching", "under_review", "ready_for_approval", "approved", "alice"):
+        assert text in result.stdout
+    assert "looks" in result.stdout
+    assert result.stdout.index("researching") < result.stdout.index("approved")
+
+
+def test_cli_spec_history_json_matches_stored_entries(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    assert runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "researching", "--actor", "bob", "--note", "go"]).exit_code == 0
+    result = runner.invoke(cli_module.app, ["spec", "history", spec_id, "--json"])
+    assert result.exit_code == 0, result.output
+    stored = [json.loads(line) for line in (_spec_dir(tmp_path, spec_id) / "state-history.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert json.loads(result.stdout) == stored
+    assert [e["state"] for e in stored] == ["draft", "researching"]
+    assert service.read_history(_spec_dir(tmp_path, spec_id)) == stored
+
+
+def test_cli_spec_history_without_history_file_is_empty(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    (_spec_dir(tmp_path, spec_id) / "state-history.jsonl").unlink()
+    assert runner.invoke(cli_module.app, ["spec", "history", spec_id]).exit_code == 0
+    result = runner.invoke(cli_module.app, ["spec", "history", spec_id, "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == []
+
+
+def test_cli_spec_history_unknown_spec(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    for args in (["spec", "history", "SPEC-20260613-001-missing"], ["spec", "history", "SPEC-20260613-001-missing", "--project", "demo", "--json"]):
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 1
+        assert "Unknown spec" in result.output
+        assert not isinstance(result.exception, FileNotFoundError)
+
+
+def test_cli_spec_history_ambiguous_without_project(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    shutil.copytree(_spec_dir(tmp_path, spec_id), _spec_dir(tmp_path, spec_id, "another"))
+    result = runner.invoke(cli_module.app, ["spec", "history", spec_id])
+    assert result.exit_code == 1
+    assert "--project" in result.output
+    assert "another" in result.output and "hermes-organization" in result.output
+    assert not isinstance(result.exception, SpecFactoryError)
+    ok = runner.invoke(cli_module.app, ["spec", "history", spec_id, "--project", "another"])
+    assert ok.exit_code == 0
+
+
+def test_cli_spec_history_damaged_line_reports_line_number(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    spec_id = _create_spec(service)
+    history = _spec_dir(tmp_path, spec_id) / "state-history.jsonl"
+    good = history.read_text(encoding="utf-8").splitlines()[0]
+    for bad in ("{not json", '{"state":"draft","note":NaN}', '{"state":"draft","n":Infinity}', '{"n":-Infinity}', "[1, 2]"):
+        history.write_text(good + "\n" + bad + "\n", encoding="utf-8")
+        for args in (["spec", "history", spec_id], ["spec", "history", spec_id, "--json"]):
+            result = runner.invoke(cli_module.app, args)
+            assert result.exit_code == 1, (bad, args)
+            assert "line 2" in result.output
+            assert not isinstance(result.exception, ValueError)
+            assert "Traceback" not in result.output

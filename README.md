@@ -20,7 +20,7 @@ Routing never calls a provider: `route decide` only records a decision (`executi
 
 - `hermes-org doctor` — validate the organization config and print a count of providers, model classes, projects, workflows, permission profiles and approval classes. Precondition: valid files in `config/`; exits with code 1 on a configuration error. `--json` prints the same counts as JSON (`{"root": ..., "config_dir": ..., "checks": [...]}`). It also prints the resolved `HERMES_ORG_ROOT` (where runs and specs are stored) and the packaged `config_dir` it validated.
 
-Every read command (`doctor`, `route list|show|explain|providers|models|registries`, `costs show|summary`, `spec list|show|validate|path`) accepts `--json` for plain machine-readable JSON. Defaults per family: `route show`, `route explain`, `costs *` and `spec validate` print JSON; `doctor`, `route list|providers|models|registries` and `spec list|show` print tables; `spec path` prints the bare path.
+Every read command (`doctor`, `route list|show|explain|providers|models|registries`, `costs show|summary`, `spec list|show|validate|history|path`) accepts `--json` for plain machine-readable JSON. Defaults per family: `route show`, `route explain`, `costs *` and `spec validate` print JSON; `doctor`, `route list|providers|models|registries` and `spec list|show` print tables; `spec path` prints the bare path.
 
 ### Routing
 
@@ -48,6 +48,7 @@ Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/
 - `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1.
 - `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec (`--actor` is an alias of `--approver`). If the ID exists in several projects, `--project` is required. Preconditions: the spec exists and its status is `ready_for_approval`.
 - `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
+- `hermes-org spec history SPEC-ID [--project PROJECT] [--json]` — show the transitions recorded in the spec's `state-history.jsonl` as a table (date, state, actor, note) in chronological order; `--json` prints the stored entries as a list. A spec with no history prints an empty table. Preconditions: the spec exists (otherwise `Unknown spec` and exit code 1; `--project` is required if the ID exists in several projects); a line that is not a valid JSON object is reported with its line number and exit code 1.
 - `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists.
 
 ### Phase 4 documents

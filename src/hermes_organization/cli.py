@@ -534,6 +534,26 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver", "-
     typer.echo(f"{spec_id}: {metadata['status']} -> rejected")
 
 
+@spec_app.command("history")
+def spec_history(spec_id: str, project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    service = _service()
+    try:
+        spec_dir = _find_spec_dir(service, spec_id, project)
+        entries = service.read_history(spec_dir)
+    except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        _json(entries)
+        return
+    table = Table(title=escape(f"History of {spec_id}"))
+    for column in ["Date", "State", "Actor", "Note"]:
+        table.add_column(column)
+    for entry in entries:
+        table.add_row(*(escape(str(entry.get(key, ""))) for key in ("at", "state", "actor", "note")))
+    console.print(table)
+
+
 @spec_app.command("path")
 def spec_path(spec_id: str, project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
     service = _service()

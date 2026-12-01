@@ -33,7 +33,9 @@
 
 ## History
 
-Each transition is appended to `state-history.jsonl` inside the spec directory.
+Each transition is appended to `state-history.jsonl` inside the spec directory, one JSON object per line with `state`, `at`, `actor` and `note`.
+
+Use `hermes-org spec history SPEC-ID [--project PROJECT] [--json]` to read it: a table (date, state, actor, note) in chronological order, or with `--json` the stored entries as a list. A spec without history prints an empty table. A line that is not a valid JSON object (including `NaN`/`Infinity`) makes the command fail with an error naming the line number and exit code 1. The reading is exposed as `SpecFactoryService.read_history(spec_dir)`.
 
 ## Validation rules
 

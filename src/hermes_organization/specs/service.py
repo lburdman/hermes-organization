@@ -213,6 +213,36 @@ class SpecFactoryService:
         """Return the metadata of the spec stored in ``spec_dir`` (public API)."""
         return self._load_metadata(spec_dir)
 
+    def read_history(self, spec_dir: Path) -> list[dict[str, Any]]:
+        """Return the entries of ``state-history.jsonl`` in stored (chronological) order.
+
+        A missing or empty file yields an empty list. A line that is not a valid
+        JSON object raises ``SpecFactoryError`` naming the 1-based line number.
+        """
+        history_path = spec_dir / "state-history.jsonl"
+        if not history_path.exists():
+            return []
+
+        def reject_constant(name: str) -> Any:
+            raise ValueError(f"invalid JSON constant {name}")
+
+        try:
+            text = history_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise SpecFactoryError(f"Invalid state history {history_path}: not valid UTF-8 ({exc.reason})") from exc
+        entries: list[dict[str, Any]] = []
+        for number, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line, parse_constant=reject_constant)
+            except ValueError as exc:
+                raise SpecFactoryError(f"Invalid state history {history_path}: line {number} is not valid JSON ({exc})") from exc
+            if not isinstance(entry, dict):
+                raise SpecFactoryError(f"Invalid state history {history_path}: line {number} is not a JSON object")
+            entries.append(entry)
+        return entries
+
     def validate_spec(self, spec_id: str, project_id: str | None = None, spec_dir: Path | None = None) -> SpecificationValidationResult:
         if spec_dir is None:
             if not project_id:
