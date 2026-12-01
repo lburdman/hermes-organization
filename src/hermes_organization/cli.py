@@ -195,6 +195,33 @@ def route_show(run_id: str, json_output: bool = typer.Option(False, "--json", he
         console.print_json(data=data)
 
 
+@route_app.command("list")
+def route_list(
+    project: Optional[str] = typer.Option(None, "--project"),
+    provider: Optional[str] = typer.Option(None, "--provider"),
+    workflow: Optional[str] = typer.Option(None, "--workflow"),
+    limit: Optional[int] = typer.Option(None, "--limit", min=1, help="Show at most N runs (newest first)."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    # Same filter semantics as costs summary.
+    artifacts = [a for a in _run_store().list() if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
+    # Newest first; run_id breaks ties (and runs without created_at sort as the oldest).
+    artifacts.sort(key=lambda a: (a.created_at, a.run_id), reverse=True)
+    if limit is not None:
+        artifacts = artifacts[:limit]
+    rows = [{"run_id": a.run_id, "created_at": a.created_at, "workflow": a.routing_decision.get("workflow_id"), "project": a.request.get("project_id"), "provider": a.routing_decision.get("provider_id"), "model_class": a.routing_decision.get("model_class")} for a in artifacts]
+    if json_output:
+        _json(rows)
+        return
+    table = Table(title="Runs")
+    for column in ["Run ID", "Created at", "Workflow", "Project", "Provider", "Model class"]:
+        table.add_column(column)
+    for row in rows:
+        # escape: run values come from persisted artifacts and may contain "[/x]", which Rich would parse as markup.
+        table.add_row(*(escape("" if row[key] is None else str(row[key])) for key in ("run_id", "created_at", "workflow", "project", "provider", "model_class")))
+    console.print(table)
+
+
 @route_app.command("decide")
 def route_decide(
     workflow: Optional[str] = typer.Option(None, "--workflow"),
