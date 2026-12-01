@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from hermes_organization.artifacts import RunArtifact, RunArtifactStore
+from hermes_organization.artifacts import RunArtifact, RunArtifactStore, RunUnreadableError, UnreadableRun
 from hermes_organization.config import CONFIG_DIR, ConfigurationError, load_organization_config
 from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry, RegistryError
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
@@ -101,6 +101,14 @@ def _load_run(run_id: str) -> RunArtifact:
         return _run_store().load(run_id)
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Unknown run: {run_id}") from exc
+    except RunUnreadableError as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+
+
+def _warn_unreadable(unreadable: list[UnreadableRun]) -> None:
+    for run in unreadable:
+        typer.echo(f"Warning: skipping unreadable run {run.run_id}: {run.reason}", err=True)
 
 
 def _validate_request_keys(payload: dict[str, object]) -> None:
@@ -204,7 +212,10 @@ def route_list(
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
     # Same filter semantics as costs summary.
-    artifacts = [a for a in _run_store().list() if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
+    listing = _run_store().list()
+    if not json_output:
+        _warn_unreadable(listing.unreadable)
+    artifacts = [a for a in listing.runs if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
     # Newest first; run_id breaks ties (and runs without created_at sort as the oldest).
     artifacts.sort(key=lambda a: (a.created_at, a.run_id), reverse=True)
     if limit is not None:
@@ -375,7 +386,9 @@ def costs_summary(
     workflow: Optional[str] = typer.Option(None, "--workflow"),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
-    artifacts = _run_store().list()
+    listing = _run_store().list()
+    artifacts = listing.runs
+    unreadable_runs = [{"run_id": run.run_id, "reason": run.reason} for run in listing.unreadable]
     filtered = [a for a in artifacts if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
     summary = {
         "total_persisted_runs": len(filtered),
@@ -393,6 +406,7 @@ def costs_summary(
         "workflow_breakdown": {},
         "first_timestamp": min((a.created_at for a in filtered), default=None),
         "last_timestamp": max((a.created_at for a in filtered), default=None),
+        "unreadable_runs": unreadable_runs,
     }
     for artifact in filtered:
         pid = str(artifact.routing_decision.get("provider_id"))
@@ -401,10 +415,11 @@ def costs_summary(
         wf = str(artifact.routing_decision.get("workflow_id"))
         for key, value in [("provider_breakdown", pid), ("model_class_breakdown", mclass), ("project_breakdown", proj), ("workflow_breakdown", wf)]:
             summary[key][value] = summary[key].get(value, 0) + 1
-    data = {"summary": summary, "runs": [{**a.to_dict(), "routing_decision": _normalize_decision(a.routing_decision)} for a in filtered]}
+    data = {"summary": summary, "unreadable_runs": unreadable_runs, "runs": [{**a.to_dict(), "routing_decision": _normalize_decision(a.routing_decision)} for a in filtered]}
     if json_output:
         _json(data)
     else:
+        _warn_unreadable(listing.unreadable)
         console.print_json(data=data)
 
 

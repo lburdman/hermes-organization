@@ -132,6 +132,12 @@ Notes:
 - **Cause:** the run or spec was not found under the current artifact root (`runtime/runs/` or `projects/*/specs/`).
 - **Fix:** see the next entry. This is usually the wrong root rather than a missing artifact.
 
+### `Error: run <run-id> is unreadable: <reason>` and `Warning: skipping unreadable run <run-id>: <reason>`
+
+- **Cause:** the run directory under `runtime/runs/` is damaged: a truncated or invalid JSON file, a missing file (`artifact.json`, `request.json`, `routing-decision.json`, `costs.json`, `events.jsonl`), an empty directory, a missing `run_id`, or a cost amount that is not a finite number.
+- **Behavior:** `route show`, `route explain` and `costs show` exit with 1 for that run. `costs summary` and `route list` skip it and keep working; `costs summary` lists it under `unreadable_runs` in `--json` output and warns on stderr in text mode. Damaged runs are never counted as zero or unknown cost.
+- **Fix:** restore the missing or truncated file from a backup, or move the run directory out of `runtime/runs/` once you no longer need it. Nothing is deleted automatically.
+
 ### Artifacts missing or created in the wrong place
 
 - **Cause:** `HERMES_ORG_ROOT` is unset, so the root defaults to the current working directory. Specs and runs created from one directory are not found from another, and new `projects/` and `runtime/` directories appear wherever the command was run.

@@ -414,3 +414,48 @@ def test_route_list_escapes_markup_in_values(tmp_path: Path, monkeypatch) -> Non
     assert result.exit_code == 0, result.output
     for literal in ("proj[/red]", "wf[bold]x[/bold]", "prov[/blue]", "mc[/green]"):
         assert literal in result.output
+
+
+def _seed_costed_run(tmp_path: Path, run_id: str, cost: float) -> None:
+    from hermes_organization.artifacts import RunArtifact, RunArtifactStore
+
+    RunArtifactStore(tmp_path).save(RunArtifact(run_id=run_id, created_at="2026-01-01T00:00:00+00:00", request={"project_id": "p"}, routing_decision={"provider_id": "openai"}, costs={"estimated_cost_usd": cost, "actual_cost_usd": cost, "execution_status": "completed"}, events=[]))
+
+
+def _seed_damaged_runs(tmp_path: Path) -> None:
+    _seed_costed_run(tmp_path, "run-ok", 2.0)
+    _seed_costed_run(tmp_path, "run-trunc", 1.0)
+    (tmp_path / "runtime" / "runs" / "run-trunc" / "artifact.json").write_text('{"run_id": "run-trunc", "re', encoding="utf-8")
+    _seed_costed_run(tmp_path, "run-nocosts", 1.0)
+    (tmp_path / "runtime" / "runs" / "run-nocosts" / "costs.json").unlink()
+    (tmp_path / "runtime" / "runs" / "run-empty").mkdir(parents=True)
+
+
+def test_costs_summary_tolerates_damaged_runs(tmp_path: Path) -> None:
+    _seed_damaged_runs(tmp_path)
+    data = _json_ok(["costs", "summary", "--json"], tmp_path)
+    summary = data["summary"]
+    assert summary["total_persisted_runs"] == 1
+    assert summary["estimated_total_usd"] == 2.0 and summary["actual_total_usd"] == 2.0
+    assert summary["runs_with_unknown_costs"] == 0
+    assert {u["run_id"] for u in summary["unreadable_runs"]} == {"run-trunc", "run-nocosts", "run-empty"}
+    assert all(u["reason"] for u in summary["unreadable_runs"])
+    assert data["unreadable_runs"] == summary["unreadable_runs"]
+    text = _run_cli(["costs", "summary"], tmp_path)
+    assert text.returncode == 0, text.stderr
+    assert "Traceback" not in text.stderr
+    for run_id in ("run-trunc", "run-nocosts", "run-empty"):
+        assert run_id in text.stderr
+    assert [row["run_id"] for row in _json_ok(["route", "list", "--json"], tmp_path)] == ["run-ok"]
+
+
+def test_single_run_commands_report_unreadable_run(tmp_path: Path) -> None:
+    _seed_damaged_runs(tmp_path)
+    for command in (["route", "show"], ["route", "explain"], ["costs", "show"]):
+        for run_id in ("run-trunc", "run-nocosts", "run-empty"):
+            result = _run_cli([*command, run_id], tmp_path)
+            assert result.returncode == 1, (command, run_id)
+            assert f"Error: run {run_id} is unreadable: " in result.stdout
+            assert "Traceback" not in result.stdout + result.stderr
+        assert _run_cli([*command, "run-ok"], tmp_path).returncode == 0
+        assert _run_cli([*command, "nope"], tmp_path).returncode == 1
