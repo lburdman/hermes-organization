@@ -16,7 +16,7 @@ from hermes_organization.artifacts import RunArtifact, RunArtifactStore, RunUnre
 from hermes_organization.config import CONFIG_DIR, ConfigurationError, load_organization_config
 from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry, RegistryError
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
-from hermes_organization.specs.state_machine import InvalidTransitionError
+from hermes_organization.specs.state_machine import ALLOWED_TRANSITIONS, InvalidTransitionError
 
 app = typer.Typer(name="hermes-org", help="External organization and workflow layer for Hermes Agent.", no_args_is_help=True)
 spec_app = typer.Typer(name="spec", help="Specification factory commands.", no_args_is_help=True)
@@ -438,7 +438,11 @@ def spec_create(project: str = typer.Option(..., "--project"), title: str = type
 
 
 @spec_app.command("list")
-def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+def spec_list(project: Optional[str] = typer.Option(None, "--project"), status: Optional[list[str]] = typer.Option(None, "--status", help="Only specs in this state; repeatable."), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    wanted = set(status or [])
+    unknown = sorted(wanted - set(ALLOWED_TRANSITIONS))
+    if unknown:
+        raise typer.BadParameter(f"unknown status {', '.join(repr(s) for s in unknown)}; valid states: {', '.join(ALLOWED_TRANSITIONS)}", param_hint="--status")
     service = _service()
     root = service.storage.projects_dir
     rows: list[dict[str, str]] = []
@@ -448,18 +452,31 @@ def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_out
         specs_dir = project_dir / "specs"
         if not specs_dir.exists():
             continue
-        for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
-            metadata = service.load_spec(spec_dir)
-            rows.append({"spec_id": metadata["spec_id"], "project_id": metadata["project_id"], "title": metadata["title"], "status": metadata["status"], "path": str(spec_dir.resolve())})
+        for spec_dir in specs_dir.iterdir():
+            if not spec_dir.is_dir():
+                continue
+            try:
+                metadata = service.load_spec(spec_dir)
+                row = {"spec_id": str(metadata["spec_id"]), "project_id": str(metadata["project_id"]), "title": str(metadata["title"]), "status": str(metadata["status"]), "updated_at": str(metadata["updated_at"]), "path": str(spec_dir.resolve())}
+            except Exception:
+                row = {"spec_id": spec_dir.name, "project_id": project_dir.name, "title": "", "status": "unreadable", "updated_at": "", "path": str(spec_dir.resolve())}
+            if wanted and row["status"] not in wanted:
+                continue
+            rows.append(row)
+    rows.sort(key=lambda r: (r["project_id"], r["spec_id"]))
     if json_output:
         _json({"specs": rows})
         return
     table = Table(title="Specifications")
-    for column in ["Spec ID", "Project", "Title", "Status", "Path"]:
+    for column in ["Spec ID", "Project", "Title", "Status", "Updated", "Path"]:
         table.add_column(column)
     for row in rows:
-        table.add_row(*(escape(str(row[key])) for key in ("spec_id", "project_id", "title", "status", "path")))
-    console.print(table)
+        table.add_row(*(escape(str(row[key])) for key in ("spec_id", "project_id", "title", "status", "updated_at", "path")))
+    # Piped output has no terminal width to respect: keep every cell on one line.
+    out = console
+    if not console.is_terminal:
+        out = Console(width=max(console.width, console.measure(table, options=console.options.update(width=100_000)).maximum))
+    out.print(table)
 
 
 @spec_app.command("show")

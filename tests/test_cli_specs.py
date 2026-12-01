@@ -277,3 +277,80 @@ def test_cli_spec_history_damaged_line_reports_line_number(monkeypatch, tmp_path
             assert "line 2" in result.output
             assert not isinstance(result.exception, ValueError)
             assert "Traceback" not in result.output
+
+
+def _create(project: str, title: str) -> str:
+    result = runner.invoke(cli_module.app, ["spec", "create", "--project", project, "--title", title, "--request", "Build it"])
+    assert result.exit_code == 0, result.output
+    return result.stdout.strip().splitlines()[-1]
+
+
+def _list_json(*args: str) -> list[dict]:
+    result = runner.invoke(cli_module.app, ["spec", "list", "--json", *args])
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)["specs"]
+
+
+def _setup_specs(monkeypatch, tmp_path: Path) -> dict[str, str]:
+    # The real CLI service is used: it reads HERMES_ORG_ROOT.
+    monkeypatch.setenv("HERMES_ORG_ROOT", str(tmp_path))
+    ids = {
+        "draft": _create("hermes-organization", "Draft one"),
+        "researching": _create("hermes-organization", "Researching one"),
+        "other": _create("thesis-paper", "Thesis researching"),
+    }
+    for key in ("researching", "other"):
+        result = runner.invoke(cli_module.app, ["spec", "transition", ids[key], "--to", "researching"])
+        assert result.exit_code == 0, result.output
+    return ids
+
+
+def test_cli_list_filters_by_single_status(monkeypatch, tmp_path: Path) -> None:
+    ids = _setup_specs(monkeypatch, tmp_path)
+    rows = _list_json("--status", "draft")
+    assert [r["spec_id"] for r in rows] == [ids["draft"]]
+
+
+def test_cli_list_filters_by_multiple_statuses(monkeypatch, tmp_path: Path) -> None:
+    ids = _setup_specs(monkeypatch, tmp_path)
+    rows = _list_json("--status", "draft", "--status", "researching")
+    assert {r["spec_id"] for r in rows} == set(ids.values())
+    assert _list_json("--status", "approved") == []
+
+
+def test_cli_list_rejects_unknown_status(monkeypatch, tmp_path: Path) -> None:
+    _setup_specs(monkeypatch, tmp_path)
+    result = runner.invoke(cli_module.app, ["spec", "list", "--status", "bogus"])
+    assert result.exit_code == 2
+    assert "bogus" in result.output
+    assert "ready_for_approval" in result.output
+
+
+def test_cli_list_status_combined_with_project(monkeypatch, tmp_path: Path) -> None:
+    ids = _setup_specs(monkeypatch, tmp_path)
+    rows = _list_json("--status", "researching", "--project", "thesis-paper")
+    assert [r["spec_id"] for r in rows] == [ids["other"]]
+
+
+def test_cli_list_is_sorted_and_has_updated_at(monkeypatch, tmp_path: Path) -> None:
+    _setup_specs(monkeypatch, tmp_path)
+    rows = _list_json()
+    keys = [(r["project_id"], r["spec_id"]) for r in rows]
+    assert keys == sorted(keys)
+    assert len(rows) == 3
+    assert all(r["updated_at"] for r in rows)
+    table = runner.invoke(cli_module.app, ["spec", "list"])
+    assert "Updated" in table.stdout
+    assert "Path" in table.stdout
+
+
+def test_cli_list_shows_damaged_metadata_as_unreadable(monkeypatch, tmp_path: Path) -> None:
+    ids = _setup_specs(monkeypatch, tmp_path)
+    damaged = tmp_path / "projects" / "hermes-organization" / "specs" / ids["draft"] / "metadata.yaml"
+    damaged.write_text("{: not valid yaml [", encoding="utf-8")
+    rows = {r["spec_id"]: r for r in _list_json()}
+    assert rows[ids["draft"]]["status"] == "unreadable"
+    assert rows[ids["researching"]]["status"] == "researching"
+    result = runner.invoke(cli_module.app, ["spec", "list"])
+    assert result.exit_code == 0
+    assert "unreadable" in result.stdout
