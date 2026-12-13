@@ -6,6 +6,7 @@ Phase 4C closes the CLI semantics gap by making `route decide`, `route explain`,
 
 ## Command surface
 
+- `hermes-org route list` (optional `--project`, `--workflow`, `--provider`, `--limit N`; newest first)
 - `hermes-org route show <RUN-ID>`
 - `hermes-org route decide` (`--request-file`, `--request`, or `--workflow/--task-type/--complexity/--risk/--budget`; persists `runtime/runs/<RUN-ID>/`)
 - `hermes-org route explain <RUN-ID>`

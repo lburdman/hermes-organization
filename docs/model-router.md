@@ -8,6 +8,7 @@ The Hermes Organization model router is deterministic and config-driven.
 - `hermes-org route models`
 - `hermes-org route registries`
 - `hermes-org route decide --request-file <path>` (or `--request`, or `--workflow/--task-type/--complexity/--risk/--budget`)
+- `hermes-org route list` (optional `--project`, `--workflow`, `--provider`, `--limit N`, `--json`)
 - `hermes-org route show <RUN-ID>`
 - `hermes-org route explain <RUN-ID>`
 - `hermes-org costs show <RUN-ID>`

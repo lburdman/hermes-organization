@@ -351,3 +351,111 @@ def test_registry_tables_print_markup_like_values_literally(tmp_path: Path, monk
     registries = runner.invoke(cli.app, ["route", "registries"])
     assert registries.exit_code == 0, registries.output
     assert "bad[/red]" in registries.output and "prov[/blue]:bad[/red]" in registries.output
+
+
+def _seed_run(tmp_path: Path, run_id: str, created_at: str, project: str | None, workflow: str, provider: str, model_class: str) -> None:
+    from hermes_organization.artifacts import RunArtifact, RunArtifactStore
+
+    request = {"workflow_id": workflow} if project is None else {"project_id": project, "workflow_id": workflow}
+    decision = {"workflow_id": workflow, "provider_id": provider, "model_class": model_class}
+    RunArtifactStore(tmp_path).save(RunArtifact(run_id=run_id, created_at=created_at, request=request, routing_decision=decision, costs={}, events=[]))
+
+
+def _seed_runs(tmp_path: Path) -> None:
+    _seed_run(tmp_path, "run-b", "2026-01-02T00:00:00+00:00", "proj-a", "wf-1", "openai", "fast")
+    _seed_run(tmp_path, "run-c", "2026-01-03T00:00:00+00:00", "proj-b", "wf-2", "anthropic", "strong")
+    _seed_run(tmp_path, "run-a", "2026-01-01T00:00:00+00:00", None, "wf-1", "openai", "fast")
+
+
+def _listed_ids(args: list[str], tmp_path: Path) -> list[str]:
+    return [row["run_id"] for row in _json_ok(["route", "list", *args, "--json"], tmp_path)]
+
+
+def test_route_list_orders_newest_first_with_json_fields(tmp_path: Path) -> None:
+    _seed_runs(tmp_path)
+    rows = _json_ok(["route", "list", "--json"], tmp_path)
+    assert [row["run_id"] for row in rows] == ["run-c", "run-b", "run-a"]
+    assert rows[0] == {"run_id": "run-c", "created_at": "2026-01-03T00:00:00+00:00", "workflow": "wf-2", "project": "proj-b", "provider": "anthropic", "model_class": "strong"}
+    assert rows[2]["project"] is None
+    text = _run_cli(["route", "list"], tmp_path)
+    assert text.returncode == 0, text.stderr
+    assert text.stdout.index("run-c") < text.stdout.index("run-b") < text.stdout.index("run-a")
+
+
+def test_route_list_filters_and_limit(tmp_path: Path) -> None:
+    _seed_runs(tmp_path)
+    assert _listed_ids(["--project", "proj-a"], tmp_path) == ["run-b"]
+    assert _listed_ids(["--workflow", "wf-1"], tmp_path) == ["run-b", "run-a"]
+    assert _listed_ids(["--provider", "anthropic"], tmp_path) == ["run-c"]
+    assert _listed_ids(["--workflow", "wf-1", "--provider", "openai", "--project", "proj-a"], tmp_path) == ["run-b"]
+    assert _listed_ids(["--project", "nope"], tmp_path) == []
+    assert _listed_ids(["--limit", "2"], tmp_path) == ["run-c", "run-b"]
+    assert _listed_ids(["--limit", "1", "--workflow", "wf-1"], tmp_path) == ["run-b"]
+    assert _run_cli(["route", "list", "--limit", "0"], tmp_path).returncode == 2
+
+
+def test_route_list_without_runs_directory_prints_empty_table(tmp_path: Path) -> None:
+    assert not (tmp_path / "runtime").exists()
+    assert _json_ok(["route", "list", "--json"], tmp_path) == []
+    result = _run_cli(["route", "list"], tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "Run ID" in result.stdout and "run-" not in result.stdout
+
+
+def test_route_list_escapes_markup_in_values(tmp_path: Path, monkeypatch) -> None:
+    from typer.testing import CliRunner
+
+    from hermes_organization import cli
+
+    _seed_run(tmp_path, "run-x", "2026-01-01T00:00:00+00:00", "proj[/red]", "wf[bold]x[/bold]", "prov[/blue]", "mc[/green]")
+    monkeypatch.setenv("HERMES_ORG_ROOT", str(tmp_path))
+    monkeypatch.setattr(cli.console, "width", 400)
+    result = CliRunner().invoke(cli.app, ["route", "list"])
+    assert result.exit_code == 0, result.output
+    for literal in ("proj[/red]", "wf[bold]x[/bold]", "prov[/blue]", "mc[/green]"):
+        assert literal in result.output
+
+
+def _seed_costed_run(tmp_path: Path, run_id: str, cost: float) -> None:
+    from hermes_organization.artifacts import RunArtifact, RunArtifactStore
+
+    RunArtifactStore(tmp_path).save(RunArtifact(run_id=run_id, created_at="2026-01-01T00:00:00+00:00", request={"project_id": "p"}, routing_decision={"provider_id": "openai"}, costs={"estimated_cost_usd": cost, "actual_cost_usd": cost, "execution_status": "completed"}, events=[]))
+
+
+def _seed_damaged_runs(tmp_path: Path) -> None:
+    _seed_costed_run(tmp_path, "run-ok", 2.0)
+    _seed_costed_run(tmp_path, "run-trunc", 1.0)
+    (tmp_path / "runtime" / "runs" / "run-trunc" / "artifact.json").write_text('{"run_id": "run-trunc", "re', encoding="utf-8")
+    _seed_costed_run(tmp_path, "run-nocosts", 1.0)
+    (tmp_path / "runtime" / "runs" / "run-nocosts" / "costs.json").unlink()
+    (tmp_path / "runtime" / "runs" / "run-empty").mkdir(parents=True)
+
+
+def test_costs_summary_tolerates_damaged_runs(tmp_path: Path) -> None:
+    _seed_damaged_runs(tmp_path)
+    data = _json_ok(["costs", "summary", "--json"], tmp_path)
+    summary = data["summary"]
+    assert summary["total_persisted_runs"] == 1
+    assert summary["estimated_total_usd"] == 2.0 and summary["actual_total_usd"] == 2.0
+    assert summary["runs_with_unknown_costs"] == 0
+    assert {u["run_id"] for u in summary["unreadable_runs"]} == {"run-trunc", "run-nocosts", "run-empty"}
+    assert all(u["reason"] for u in summary["unreadable_runs"])
+    assert data["unreadable_runs"] == summary["unreadable_runs"]
+    text = _run_cli(["costs", "summary"], tmp_path)
+    assert text.returncode == 0, text.stderr
+    assert "Traceback" not in text.stderr
+    for run_id in ("run-trunc", "run-nocosts", "run-empty"):
+        assert run_id in text.stderr
+    assert [row["run_id"] for row in _json_ok(["route", "list", "--json"], tmp_path)] == ["run-ok"]
+
+
+def test_single_run_commands_report_unreadable_run(tmp_path: Path) -> None:
+    _seed_damaged_runs(tmp_path)
+    for command in (["route", "show"], ["route", "explain"], ["costs", "show"]):
+        for run_id in ("run-trunc", "run-nocosts", "run-empty"):
+            result = _run_cli([*command, run_id], tmp_path)
+            assert result.returncode == 1, (command, run_id)
+            assert f"Error: run {run_id} is unreadable: " in result.stdout
+            assert "Traceback" not in result.stdout + result.stderr
+        assert _run_cli([*command, "run-ok"], tmp_path).returncode == 0
+        assert _run_cli([*command, "nope"], tmp_path).returncode == 1

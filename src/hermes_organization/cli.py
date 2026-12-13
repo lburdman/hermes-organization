@@ -12,11 +12,11 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from hermes_organization.artifacts import RunArtifact, RunArtifactStore
+from hermes_organization.artifacts import RunArtifact, RunArtifactStore, RunUnreadableError, UnreadableRun
 from hermes_organization.config import CONFIG_DIR, ConfigurationError, load_organization_config
 from hermes_organization.routing import CostLedger, DeterministicRouter, ModelRegistry, ProviderRegistry, RegistryError
 from hermes_organization.specs.service import SpecFactoryError, SpecFactoryService
-from hermes_organization.specs.state_machine import InvalidTransitionError
+from hermes_organization.specs.state_machine import ALLOWED_TRANSITIONS, InvalidTransitionError
 
 app = typer.Typer(name="hermes-org", help="External organization and workflow layer for Hermes Agent.", no_args_is_help=True)
 spec_app = typer.Typer(name="spec", help="Specification factory commands.", no_args_is_help=True)
@@ -101,6 +101,14 @@ def _load_run(run_id: str) -> RunArtifact:
         return _run_store().load(run_id)
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Unknown run: {run_id}") from exc
+    except RunUnreadableError as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+
+
+def _warn_unreadable(unreadable: list[UnreadableRun]) -> None:
+    for run in unreadable:
+        typer.echo(f"Warning: skipping unreadable run {run.run_id}: {run.reason}", err=True)
 
 
 def _validate_request_keys(payload: dict[str, object]) -> None:
@@ -193,6 +201,36 @@ def route_show(run_id: str, json_output: bool = typer.Option(False, "--json", he
         _json(data)
     else:
         console.print_json(data=data)
+
+
+@route_app.command("list")
+def route_list(
+    project: Optional[str] = typer.Option(None, "--project"),
+    provider: Optional[str] = typer.Option(None, "--provider"),
+    workflow: Optional[str] = typer.Option(None, "--workflow"),
+    limit: Optional[int] = typer.Option(None, "--limit", min=1, help="Show at most N runs (newest first)."),
+    json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
+) -> None:
+    # Same filter semantics as costs summary.
+    listing = _run_store().list()
+    if not json_output:
+        _warn_unreadable(listing.unreadable)
+    artifacts = [a for a in listing.runs if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
+    # Newest first; run_id breaks ties (and runs without created_at sort as the oldest).
+    artifacts.sort(key=lambda a: (a.created_at, a.run_id), reverse=True)
+    if limit is not None:
+        artifacts = artifacts[:limit]
+    rows = [{"run_id": a.run_id, "created_at": a.created_at, "workflow": a.routing_decision.get("workflow_id"), "project": a.request.get("project_id"), "provider": a.routing_decision.get("provider_id"), "model_class": a.routing_decision.get("model_class")} for a in artifacts]
+    if json_output:
+        _json(rows)
+        return
+    table = Table(title="Runs")
+    for column in ["Run ID", "Created at", "Workflow", "Project", "Provider", "Model class"]:
+        table.add_column(column)
+    for row in rows:
+        # escape: run values come from persisted artifacts and may contain "[/x]", which Rich would parse as markup.
+        table.add_row(*(escape("" if row[key] is None else str(row[key])) for key in ("run_id", "created_at", "workflow", "project", "provider", "model_class")))
+    console.print(table)
 
 
 @route_app.command("decide")
@@ -348,7 +386,9 @@ def costs_summary(
     workflow: Optional[str] = typer.Option(None, "--workflow"),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
 ) -> None:
-    artifacts = _run_store().list()
+    listing = _run_store().list()
+    artifacts = listing.runs
+    unreadable_runs = [{"run_id": run.run_id, "reason": run.reason} for run in listing.unreadable]
     filtered = [a for a in artifacts if (not project or a.request.get("project_id") == project) and (not provider or a.routing_decision.get("provider_id") == provider) and (not workflow or a.routing_decision.get("workflow_id") == workflow)]
     summary = {
         "total_persisted_runs": len(filtered),
@@ -366,6 +406,7 @@ def costs_summary(
         "workflow_breakdown": {},
         "first_timestamp": min((a.created_at for a in filtered), default=None),
         "last_timestamp": max((a.created_at for a in filtered), default=None),
+        "unreadable_runs": unreadable_runs,
     }
     for artifact in filtered:
         pid = str(artifact.routing_decision.get("provider_id"))
@@ -374,10 +415,11 @@ def costs_summary(
         wf = str(artifact.routing_decision.get("workflow_id"))
         for key, value in [("provider_breakdown", pid), ("model_class_breakdown", mclass), ("project_breakdown", proj), ("workflow_breakdown", wf)]:
             summary[key][value] = summary[key].get(value, 0) + 1
-    data = {"summary": summary, "runs": [{**a.to_dict(), "routing_decision": _normalize_decision(a.routing_decision)} for a in filtered]}
+    data = {"summary": summary, "unreadable_runs": unreadable_runs, "runs": [{**a.to_dict(), "routing_decision": _normalize_decision(a.routing_decision)} for a in filtered]}
     if json_output:
         _json(data)
     else:
+        _warn_unreadable(listing.unreadable)
         console.print_json(data=data)
 
 
@@ -396,7 +438,11 @@ def spec_create(project: str = typer.Option(..., "--project"), title: str = type
 
 
 @spec_app.command("list")
-def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+def spec_list(project: Optional[str] = typer.Option(None, "--project"), status: Optional[list[str]] = typer.Option(None, "--status", help="Only specs in this state; repeatable."), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    wanted = set(status or [])
+    unknown = sorted(wanted - set(ALLOWED_TRANSITIONS))
+    if unknown:
+        raise typer.BadParameter(f"unknown status {', '.join(repr(s) for s in unknown)}; valid states: {', '.join(ALLOWED_TRANSITIONS)}", param_hint="--status")
     service = _service()
     root = service.storage.projects_dir
     rows: list[dict[str, str]] = []
@@ -406,18 +452,31 @@ def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_out
         specs_dir = project_dir / "specs"
         if not specs_dir.exists():
             continue
-        for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
-            metadata = service.load_spec(spec_dir)
-            rows.append({"spec_id": metadata["spec_id"], "project_id": metadata["project_id"], "title": metadata["title"], "status": metadata["status"], "path": str(spec_dir.resolve())})
+        for spec_dir in specs_dir.iterdir():
+            if not spec_dir.is_dir():
+                continue
+            try:
+                metadata = service.load_spec(spec_dir)
+                row = {"spec_id": str(metadata["spec_id"]), "project_id": str(metadata["project_id"]), "title": str(metadata["title"]), "status": str(metadata["status"]), "updated_at": str(metadata["updated_at"]), "path": str(spec_dir.resolve())}
+            except Exception:
+                row = {"spec_id": spec_dir.name, "project_id": project_dir.name, "title": "", "status": "unreadable", "updated_at": "", "path": str(spec_dir.resolve())}
+            if wanted and row["status"] not in wanted:
+                continue
+            rows.append(row)
+    rows.sort(key=lambda r: (r["project_id"], r["spec_id"]))
     if json_output:
         _json({"specs": rows})
         return
     table = Table(title="Specifications")
-    for column in ["Spec ID", "Project", "Title", "Status", "Path"]:
+    for column in ["Spec ID", "Project", "Title", "Status", "Updated", "Path"]:
         table.add_column(column)
     for row in rows:
-        table.add_row(*(escape(str(row[key])) for key in ("spec_id", "project_id", "title", "status", "path")))
-    console.print(table)
+        table.add_row(*(escape(str(row[key])) for key in ("spec_id", "project_id", "title", "status", "updated_at", "path")))
+    # Piped output has no terminal width to respect: keep every cell on one line.
+    out = console
+    if not console.is_terminal:
+        out = Console(width=max(console.width, console.measure(table, options=console.options.update(width=100_000)).maximum))
+    out.print(table)
 
 
 @spec_app.command("show")
@@ -505,6 +564,26 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver", "-
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
     typer.echo(f"{spec_id}: {metadata['status']} -> rejected")
+
+
+@spec_app.command("history")
+def spec_history(spec_id: str, project: Optional[str] = typer.Option(None, "--project"), json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON.")) -> None:
+    service = _service()
+    try:
+        spec_dir = _find_spec_dir(service, spec_id, project)
+        entries = service.read_history(spec_dir)
+    except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    if json_output:
+        _json(entries)
+        return
+    table = Table(title=escape(f"History of {spec_id}"))
+    for column in ["Date", "State", "Actor", "Note"]:
+        table.add_column(column)
+    for entry in entries:
+        table.add_row(*(escape(str(entry.get(key, ""))) for key in ("at", "state", "actor", "note")))
+    console.print(table)
 
 
 @spec_app.command("path")
