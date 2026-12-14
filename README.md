@@ -43,8 +43,8 @@ Spec commands operate on specs stored under `projects/<project>/specs/<SPEC-ID>/
 - `hermes-org spec show SPEC-ID [--project PROJECT]` — show metadata, status and validation result of a spec (`--json` available). Precondition: the spec exists.
 - `hermes-org spec validate SPEC-ID [--project PROJECT]` — validate a spec and print the result as JSON (`--json` is accepted; output is always JSON); exit code 1 if invalid. Precondition: the spec exists.
 - `hermes-org spec transition SPEC-ID --to STATE [--project PROJECT] [--actor ACTOR] [--note NOTE]` — move a spec to another lifecycle state (`--actor` defaults to `human`). Preconditions: the spec exists and `STATE` is an allowed transition from its current state; otherwise an error and exit code 1.
-- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec. Preconditions: the spec exists and its status is `ready_for_approval`.
-- `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec. Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
+- `hermes-org spec approve SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — approve a spec (`--actor` is accepted as an alias of `--approver`). If the id exists in several projects, pass `--project`. Preconditions: the spec exists and its status is `ready_for_approval`.
+- `hermes-org spec reject SPEC-ID --approver NAME [--note NOTE] [--project PROJECT]` — reject a spec (`--actor` is accepted as an alias of `--approver`). Preconditions: the spec exists and its status is `ready_for_approval`, `under_review` or `changes_requested`.
 - `hermes-org spec path SPEC-ID [--project PROJECT]` — print the absolute directory of a spec. Precondition: the spec exists.
 
 ### Phase 4 documents

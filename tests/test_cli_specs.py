@@ -171,3 +171,88 @@ def test_cli_failed_transition_prints_no_confirmation(monkeypatch, tmp_path: Pat
     assert result.exit_code == 1
     assert f"{spec_id}:" not in result.output
     assert "Error:" in result.output
+
+
+def _duplicate_spec(service: SpecFactoryService, spec_id: str, other_project: str) -> None:
+    import shutil
+
+    source = service.storage.project_specs_dir("hermes-organization") / spec_id
+    target = service.storage.projects_dir / other_project / "specs" / spec_id
+    shutil.copytree(source, target)
+    metadata_path = target / "metadata.yaml"
+    metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+    metadata["project_id"] = other_project
+    metadata_path.write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
+
+
+def _ambiguous_spec(monkeypatch, tmp_path: Path) -> tuple[SpecFactoryService, str]:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    _advance_to_ready(service, spec_id)
+    _duplicate_spec(service, spec_id, "other-project")
+    return service, spec_id
+
+
+def test_cli_ambiguous_spec_id_fails_cleanly(monkeypatch, tmp_path: Path) -> None:
+    _, spec_id = _ambiguous_spec(monkeypatch, tmp_path)
+    for args in (
+        ["spec", "approve", spec_id, "--approver", "Lucas"],
+        ["spec", "reject", spec_id, "--approver", "Lucas"],
+        ["spec", "show", spec_id],
+        ["spec", "validate", spec_id],
+        ["spec", "path", spec_id],
+        ["spec", "transition", spec_id, "--to", "approved"],
+    ):
+        result = runner.invoke(cli_module.app, args)
+        assert result.exit_code == 1, args
+        assert "Traceback" not in result.output
+        assert isinstance(result.exception, SystemExit)
+        output = result.output.replace("\n", " ")
+        assert "Error:" in output
+        assert "hermes-organization" in output
+        assert "other-project" in output
+        assert "--project" in output
+
+
+def test_cli_ambiguous_spec_id_resolves_with_project(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _ambiguous_spec(monkeypatch, tmp_path)
+    path = runner.invoke(cli_module.app, ["spec", "path", spec_id, "--project", "other-project"])
+    assert path.exit_code == 0
+    assert Path(path.stdout.strip()).parent.parent.name == "other-project"
+    approve = runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--approver", "Lucas", "--project", "other-project"])
+    assert approve.exit_code == 0
+    assert f"{spec_id}: ready_for_approval -> approved" in approve.stdout.replace("\n", "")
+    untouched = yaml.safe_load((service.storage.project_specs_dir("hermes-organization") / spec_id / "metadata.yaml").read_text(encoding="utf-8"))
+    assert untouched["status"] == "ready_for_approval"
+
+
+def test_cli_single_match_and_unknown_unchanged(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    (service.storage.projects_dir / "empty-project" / "specs").mkdir(parents=True)
+    assert runner.invoke(cli_module.app, ["spec", "path", spec_id]).exit_code == 0
+    unknown = runner.invoke(cli_module.app, ["spec", "path", "SPEC-nope"])
+    assert unknown.exit_code == 1
+    assert "Unknown spec: SPEC-nope" in unknown.output
+
+
+def test_cli_approve_accepts_actor_alias(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    _advance_to_ready(service, spec_id)
+    result = runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--actor", "Lucas"])
+    assert result.exit_code == 0
+    assert f"{spec_id}: ready_for_approval -> approved" in result.stdout.replace("\n", "")
+
+
+def test_cli_reject_accepts_actor_alias(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    _advance_to_ready(service, spec_id)
+    result = runner.invoke(cli_module.app, ["spec", "reject", spec_id, "--actor", "Lucas"])
+    assert result.exit_code == 0
+    assert f"{spec_id}: ready_for_approval -> rejected" in result.stdout.replace("\n", "")
+
+
+def test_cli_approve_and_reject_require_actor_or_approver(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    _advance_to_ready(service, spec_id)
+    for command in ("approve", "reject"):
+        result = runner.invoke(cli_module.app, ["spec", command, spec_id])
+        assert result.exit_code == 2

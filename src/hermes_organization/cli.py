@@ -486,7 +486,9 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
 
 
 @spec_app.command("approve")
-def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_approve(spec_id: str, approver: Optional[str] = typer.Option(None, "--approver", "--actor"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
+    if not approver:
+        raise typer.BadParameter("Missing option '--approver' / '--actor'.", param_hint="--approver")
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
@@ -501,7 +503,9 @@ def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), 
 
 
 @spec_app.command("reject")
-def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
+def spec_reject(spec_id: str, approver: Optional[str] = typer.Option(None, "--approver", "--actor"), note: str = typer.Option("", "--note"), project: Optional[str] = typer.Option(None, "--project")) -> None:
+    if not approver:
+        raise typer.BadParameter("Missing option '--approver' / '--actor'.", param_hint="--approver")
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
@@ -532,11 +536,21 @@ def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[
         if not spec_dir.exists():
             raise FileNotFoundError(f"Unknown spec: {spec_id}")
         return spec_dir
-    for project_dir in service.storage.projects_dir.glob("*"):
-        candidate = project_dir / "specs" / spec_id
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError(f"Unknown spec: {spec_id}")
+    candidates = [
+        project_dir / "specs" / spec_id
+        for project_dir in sorted(service.storage.projects_dir.glob("*"))
+        if (project_dir / "specs" / spec_id).exists()
+    ]
+    if not candidates:
+        raise FileNotFoundError(f"Unknown spec: {spec_id}")
+    if len(candidates) > 1:
+        project_ids = ", ".join(candidate.parent.parent.name for candidate in candidates)
+        raise AmbiguousSpecError(f"Spec {spec_id} exists in multiple projects ({project_ids}); pass --project to choose one")
+    return candidates[0]
+
+
+class AmbiguousSpecError(SpecFactoryError):
+    """Raised when a spec id matches more than one project and --project was not given."""
 
 
 if __name__ == "__main__":

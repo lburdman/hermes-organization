@@ -54,10 +54,12 @@ repository, so the scope was taken from the task description.
    Original finding: **State-changing `spec` commands are silent.** `spec transition|approve|
    reject` print nothing on success while `spec create` prints the id. Fix:
    print one confirmation line (`<id>: <old> -> <new>`).
-8. **Actor option naming differs:** `spec create --created-by`, `spec
+8. **DONE** — `spec approve|reject` accept `--actor` as an alias of
+   `--approver` (both still work). Original finding: **Actor option naming differs:** `spec create --created-by`, `spec
    transition --actor`, `spec approve|reject --approver`. Fix: document the
    mapping in the README table (cheap) or accept `--actor` as an alias.
-9. **Project resolution is inconsistent.** `--project` is optional on spec
+9. **DONE** — an id found in several projects now fails with an error listing
+   the projects and asking for `--project`. Original finding: **Project resolution is inconsistent.** `--project` is optional on spec
    commands and resolved by scanning every project; `spec approve` for an id
    that exists in two projects silently takes the first match. Fix: error on
    ambiguity and tell the user to pass `--project`.
