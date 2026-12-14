@@ -176,6 +176,7 @@ def route_decide(
     complexity: Optional[str] = typer.Option(None, "--complexity"),
     risk: Optional[str] = typer.Option(None, "--risk"),
     budget: Optional[str] = typer.Option(None, "--budget"),
+    project: Optional[str] = typer.Option(None, "--project", help="Project id to attribute the run to (matched by costs summary --project)."),
     request: Optional[str] = typer.Option(None, "--request"),
     request_file: Optional[Path] = typer.Option(None, "--request-file"),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON."),
@@ -183,11 +184,15 @@ def route_decide(
     has_request = request is not None or request_file is not None
     if has_request:
         payload = _load_request(request, request_file)
+        if project is not None and "project_id" in payload and payload["project_id"] != project:
+            raise typer.BadParameter(f"--project {project!r} does not match project_id {payload['project_id']!r} in the request")
         request_obj, decision_dict, cost = _route_from_request(payload)
     else:
         if None in {workflow, task_type, complexity, risk, budget}:
             raise typer.BadParameter("either request file/request or inline arguments are required")
         request_obj = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
+        if project is not None:
+            request_obj["project_id"] = project
         decision = _route_or_exit(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
         decision_dict = {
             **decision.to_dict(),
@@ -219,6 +224,10 @@ def route_decide(
         console.print(f"provider: {decision_dict['provider_id']}")
         console.print(f"model_class: {decision_dict['model_class']}")
         console.print(f"model_name: {decision_dict['model_name']}")
+        console.print(f"routing_status: {output['routing_status']}")
+        console.print(f"execution_status: {output['execution_status']}")
+        console.print("provider_called: false (no provider was called)")
+        console.print(f"artifact_path: {output['artifact_path']}", soft_wrap=True)
 
 
 @route_app.command("explain")
@@ -466,13 +475,14 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
         metadata = service._load_metadata(spec_dir)
-        service.transition_spec(spec_id, metadata["project_id"], to, actor=actor, note=note)
+        updated = service.transition_spec(spec_id, metadata["project_id"], to, actor=actor, note=note)
     except InvalidTransitionError as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    console.print(f"{spec_id}: {metadata['status']} -> {updated.status}", soft_wrap=True)
 
 
 @spec_app.command("approve")
@@ -483,10 +493,11 @@ def spec_approve(spec_id: str, approver: str = typer.Option(..., "--approver"), 
         metadata = service._load_metadata(spec_dir)
         if metadata["status"] != "ready_for_approval":
             raise SpecFactoryError("Approval is only allowed from ready_for_approval")
-        service.transition_spec(spec_id, metadata["project_id"], "approved", actor=approver, note=note)
+        updated = service.transition_spec(spec_id, metadata["project_id"], "approved", actor=approver, note=note)
     except (ConfigurationError, SpecFactoryError, InvalidTransitionError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    console.print(f"{spec_id}: {metadata['status']} -> {updated.status}", soft_wrap=True)
 
 
 @spec_app.command("reject")
@@ -497,10 +508,11 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), n
         metadata = service._load_metadata(spec_dir)
         if metadata["status"] not in {"ready_for_approval", "under_review", "changes_requested"}:
             raise SpecFactoryError("Reject can only be applied to an active spec")
-        service.transition_spec(spec_id, metadata["project_id"], "rejected", actor=approver, note=note)
+        updated = service.transition_spec(spec_id, metadata["project_id"], "rejected", actor=approver, note=note)
     except (ConfigurationError, SpecFactoryError, InvalidTransitionError, FileNotFoundError) as exc:
         _print_error(str(exc))
         raise typer.Exit(code=1) from exc
+    console.print(f"{spec_id}: {metadata['status']} -> {updated.status}", soft_wrap=True)
 
 
 @spec_app.command("path")

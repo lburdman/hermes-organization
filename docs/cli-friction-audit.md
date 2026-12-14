@@ -27,7 +27,9 @@ repository, so the scope was taken from the task description.
    `FileNotFoundError` outside any `try`, so users see a traceback while every
    other `spec` command prints `Error: Unknown spec`. Fix: same handler as the
    other commands.
-4. **Inline `route decide` runs cannot be attributed to a project.** Inline
+4. **DONE** — `route decide --project X` records `project_id` in the request
+   of inline runs (a `--project` that differs from a request's `project_id` is
+   a `BadParameter`). Original finding: **Inline `route decide` runs cannot be attributed to a project.** Inline
    flags have no `--project`, so `request.project_id` is absent and
    `costs summary --project X` never matches those runs (they show as
    `project_breakdown: {"None": n}`). Fix: add `--project` to `route decide`
@@ -43,11 +45,13 @@ repository, so the scope was taken from the task description.
    `spec validate` always print JSON, `spec list|show` always print tables.
    Fix: give every read command `--json`; make the default (table vs JSON)
    consistent per command family.
-6. **Human output of `route decide` omits what the JSON has.** Text mode prints
+6. **DONE** — text mode also prints `routing_status`, `execution_status`,
+   `provider_called: false` and `artifact_path`. Original finding: **Human output of `route decide` omits what the JSON has.** Text mode prints
    run id, provider, model class and name but not `artifact_path`,
    `routing_status`/`execution_status` or that no provider was called, which is
    the key fact of the phase-4 contract. Fix: print those lines.
-7. **State-changing `spec` commands are silent.** `spec transition|approve|
+7. **DONE** — `spec transition|approve|reject` print `<id>: <old> -> <new>`.
+   Original finding: **State-changing `spec` commands are silent.** `spec transition|approve|
    reject` print nothing on success while `spec create` prints the id. Fix:
    print one confirmation line (`<id>: <old> -> <new>`).
 8. **Actor option naming differs:** `spec create --created-by`, `spec

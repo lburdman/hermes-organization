@@ -140,3 +140,46 @@ def test_route_decide_non_object_json_request_file(monkeypatch, tmp_path: Path) 
     _assert_clean_failure(result, {2})
     assert _flat(str(listed)) in _flat(result.output)
     assert "mustcontainanobject" in _flat(result.output)
+
+
+_INLINE = ["route", "decide", "--workflow", "system_diagnostic", "--task-type", "classification", "--complexity", "low", "--risk", "low", "--budget", "low"]
+_PAYLOAD = {"project_id": "hermes-organization", "workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": 0.25, "fallback_allowed": False}
+
+
+def test_route_decide_human_output_shows_status_and_artifact(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke(_INLINE, monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    assert "routing_status: decided" in result.output
+    assert "execution_status: not_started" in result.output
+    assert "provider_called: false" in result.output
+    lines = result.output.splitlines()
+    artifact_line = next(line for line in lines if line.startswith("artifact_path:"))
+    run_id = next(line for line in lines if line.startswith("run_id:")).split(": ", 1)[1]
+    assert run_id in artifact_line
+    assert Path(artifact_line.split(": ", 1)[1].strip()).exists()
+
+
+def test_route_decide_json_output_unchanged(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke([*_INLINE, "--json"], monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert set(data) == {"run_id", "provider_id", "model_class", "model_name", "routing_status", "execution_status", "provider_called", "estimated_cost_usd", "actual_cost_usd", "routing_reasons", "artifact_path"}
+    assert data["provider_called"] is False
+
+
+def test_route_decide_project_conflicts_with_request(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke(["route", "decide", "--project", "other", "--request", json.dumps(_PAYLOAD)], monkeypatch, tmp_path)
+    assert result.exit_code == 2
+    assert "doesnotmatch" in _flat(result.output)
+
+
+def test_route_decide_project_matching_request_ok(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke(["route", "decide", "--project", "hermes-organization", "--request", json.dumps(_PAYLOAD), "--json"], monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+
+
+def test_route_decide_project_with_request_missing_project_id_still_required(monkeypatch, tmp_path: Path) -> None:
+    payload = {k: v for k, v in _PAYLOAD.items() if k != "project_id"}
+    result = _invoke(["route", "decide", "--project", "hermes-organization", "--request", json.dumps(payload)], monkeypatch, tmp_path)
+    assert result.exit_code == 2
+    assert "project_id" in result.output

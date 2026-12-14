@@ -199,3 +199,32 @@ def test_doctor_root_defaults_to_cwd(monkeypatch, tmp_path: Path) -> None:
     result = runner.invoke(cli_module.app, ["doctor"])
     assert result.exit_code == 0
     assert f"Root: {tmp_path.resolve()}" in result.stdout
+
+
+INLINE = ["route", "decide", "--workflow", "system_diagnostic", "--task-type", "classification", "--complexity", "low", "--risk", "low", "--budget", "low"]
+
+
+def test_route_decide_project_attribution_in_costs_summary() -> None:
+    attributed = runner.invoke(cli_module.app, [*INLINE, "--project", "hermes-organization", "--json"])
+    assert attributed.exit_code == 0, attributed.stdout
+    run_id = json.loads(attributed.stdout)["run_id"]
+    other = runner.invoke(cli_module.app, [*INLINE, "--project", "other-project", "--json"])
+    assert other.exit_code == 0, other.stdout
+    unattributed = runner.invoke(cli_module.app, [*INLINE, "--json"])
+    assert unattributed.exit_code == 0, unattributed.stdout
+
+    summary = runner.invoke(cli_module.app, ["costs", "summary", "--project", "hermes-organization", "--json"])
+    assert summary.exit_code == 0, summary.stdout
+    data = json.loads(summary.stdout)
+    assert data["summary"]["total_persisted_runs"] == 1
+    assert data["summary"]["project_breakdown"] == {"hermes-organization": 1}
+    assert data["runs"][0]["run_id"] == run_id
+    assert data["runs"][0]["request"]["project_id"] == "hermes-organization"
+    assert data["runs"][0]["routing_decision"]["request"]["project_id"] == "hermes-organization"
+
+
+def test_route_decide_without_project_has_no_project_id() -> None:
+    result = runner.invoke(cli_module.app, [*INLINE, "--json"])
+    run_id = json.loads(result.stdout)["run_id"]
+    shown = runner.invoke(cli_module.app, ["route", "explain", run_id, "--json"])
+    assert "project_id" not in json.loads(shown.stdout)["request"]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
 from typer.testing import CliRunner
 
 from hermes_organization import cli as cli_module
@@ -123,3 +124,50 @@ def test_cli_reject_unknown_spec(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cli_module, "_service", lambda: service)
     result = runner.invoke(cli_module.app, ["spec", "show", "SPEC-20260613-001-missing"])
     assert result.exit_code != 0
+
+
+def _new_spec(monkeypatch, tmp_path: Path) -> tuple[SpecFactoryService, str]:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    created = runner.invoke(cli_module.app, ["spec", "create", "--project", "hermes-organization", "--title", "Model router", "--request", "Build router"])
+    return service, created.stdout.strip().splitlines()[-1]
+
+
+def _advance_to_ready(service: SpecFactoryService, spec_id: str) -> None:
+    metadata_path = service.storage.project_specs_dir("hermes-organization") / spec_id / "metadata.yaml"
+    metadata = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+    metadata["open_questions"] = []
+    metadata_path.write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
+    for state in ["researching", "under_review", "ready_for_approval"]:
+        service.transition_spec(spec_id, "hermes-organization", state, actor="human")
+
+
+def test_cli_transition_prints_confirmation(monkeypatch, tmp_path: Path) -> None:
+    _, spec_id = _new_spec(monkeypatch, tmp_path)
+    result = runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "researching"])
+    assert result.exit_code == 0
+    assert f"{spec_id}: draft -> researching" in result.stdout.replace("\n", "")
+
+
+def test_cli_approve_prints_confirmation(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    _advance_to_ready(service, spec_id)
+    result = runner.invoke(cli_module.app, ["spec", "approve", spec_id, "--approver", "Lucas Burdman"])
+    assert result.exit_code == 0
+    assert f"{spec_id}: ready_for_approval -> approved" in result.stdout.replace("\n", "")
+
+
+def test_cli_reject_prints_confirmation(monkeypatch, tmp_path: Path) -> None:
+    service, spec_id = _new_spec(monkeypatch, tmp_path)
+    _advance_to_ready(service, spec_id)
+    result = runner.invoke(cli_module.app, ["spec", "reject", spec_id, "--approver", "Lucas Burdman"])
+    assert result.exit_code == 0
+    assert f"{spec_id}: ready_for_approval -> rejected" in result.stdout.replace("\n", "")
+
+
+def test_cli_failed_transition_prints_no_confirmation(monkeypatch, tmp_path: Path) -> None:
+    _, spec_id = _new_spec(monkeypatch, tmp_path)
+    result = runner.invoke(cli_module.app, ["spec", "transition", spec_id, "--to", "approved"])
+    assert result.exit_code == 1
+    assert f"{spec_id}:" not in result.output
+    assert "Error:" in result.output
