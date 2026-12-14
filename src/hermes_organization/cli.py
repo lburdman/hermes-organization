@@ -112,12 +112,13 @@ def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], 
     budget = str(payload["budget_usd"])
     decision = _route_or_exit(workflow, task_type, complexity, risk, budget)
     request = dict(payload)
-    cost = CostLedger().record(decision, 0, 0)
-    cost["estimated_cost_usd"] = None
-    cost["actual_cost_usd"] = None
-    cost["provider_called"] = False
-    cost["execution_status"] = "not_started"
-    decision_dict = {
+    cost = _not_started_cost(CostLedger().record(decision, 0, 0))
+    decision_dict = _decision_dict(decision, request, payload["budget_usd"], payload.get("fallback_allowed", False))
+    return request, decision_dict, cost
+
+
+def _decision_dict(decision, request: dict[str, object], budget_usd: object, fallback_allowed: object) -> dict[str, object]:
+    return {
         **decision.to_dict(),
         "routing_status": "decided",
         "execution_status": "not_started",
@@ -126,10 +127,17 @@ def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], 
         "actual_cost_usd": None,
         "request": request,
         "rejected_candidates": [],
-        "budget_evaluation": {"budget_usd": payload["budget_usd"], "status": "within_budget"},
-        "fallback_policy": {"fallback_allowed": payload.get("fallback_allowed", False)},
+        "budget_evaluation": {"budget_usd": budget_usd, "status": "within_budget"},
+        "fallback_policy": {"fallback_allowed": fallback_allowed},
     }
-    return request, decision_dict, cost
+
+
+def _not_started_cost(cost: dict[str, object]) -> dict[str, object]:
+    cost["estimated_cost_usd"] = None
+    cost["actual_cost_usd"] = None
+    cost["provider_called"] = False
+    cost["execution_status"] = "not_started"
+    return cost
 
 
 @app.command()
@@ -194,25 +202,9 @@ def route_decide(
         if project is not None:
             request_obj["project_id"] = project
         decision = _route_or_exit(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
-        decision_dict = {
-            **decision.to_dict(),
-            "routing_status": "decided",
-            "execution_status": "not_started",
-            "provider_called": False,
-            "estimated_cost_usd": None,
-            "actual_cost_usd": None,
-            "request": request_obj,
-            "rejected_candidates": [],
-            "budget_evaluation": {"budget_usd": budget, "status": "within_budget"},
-            "fallback_policy": {"fallback_allowed": False},
-        }
-        cost = {
-            "estimated_cost_usd": None,
-            "actual_cost_usd": None,
-            "provider_called": False,
-            "execution_status": "not_started",
-            "budget_usd": budget,
-        }
+        decision_dict = _decision_dict(decision, request_obj, budget, False)
+        cost = _not_started_cost({})
+        cost["budget_usd"] = budget
     run_id = f"run-{uuid4().hex[:12]}"
     artifact = RunArtifact.create(run_id, request_obj, decision_dict, cost, events=[{"type": "routing_decision_created"}])
     _run_store().save(artifact)
@@ -398,7 +390,7 @@ def spec_list(project: Optional[str] = typer.Option(None, "--project"), json_out
                     continue
                 for spec_dir in sorted([p for p in specs_dir.iterdir() if p.is_dir()]):
                     try:
-                        metadata = service._load_metadata(spec_dir)
+                        metadata = service.load_metadata(spec_dir)
                         rows.append({"spec_id": metadata["spec_id"], "project_id": metadata["project_id"], "title": metadata["title"], "status": metadata["status"], "path": str(spec_dir.resolve())})
                     except (KeyError, TypeError, yaml.YAMLError) as exc:
                         raise SpecFactoryError(f"Invalid metadata for spec in {spec_dir}: {exc!r}") from exc
@@ -421,7 +413,7 @@ def spec_show(spec_id: str, project: Optional[str] = typer.Option(None, "--proje
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_metadata(spec_dir)
         validation = service.validate_spec(spec_id, project_id=metadata["project_id"], spec_dir=spec_dir)
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
@@ -459,7 +451,7 @@ def spec_validate(
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_metadata(spec_dir)
         result = service.validate_spec(spec_id, project_id=metadata["project_id"], spec_dir=spec_dir)
     except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
         _print_error(str(exc))
@@ -474,7 +466,7 @@ def spec_transition(spec_id: str, to: str = typer.Option(..., "--to"), project: 
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_metadata(spec_dir)
         updated = service.transition_spec(spec_id, metadata["project_id"], to, actor=actor, note=note)
     except InvalidTransitionError as exc:
         _print_error(str(exc))
@@ -492,7 +484,7 @@ def spec_approve(spec_id: str, approver: Optional[str] = typer.Option(None, "--a
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_metadata(spec_dir)
         if metadata["status"] != "ready_for_approval":
             raise SpecFactoryError("Approval is only allowed from ready_for_approval")
         updated = service.transition_spec(spec_id, metadata["project_id"], "approved", actor=approver, note=note)
@@ -509,7 +501,7 @@ def spec_reject(spec_id: str, approver: Optional[str] = typer.Option(None, "--ap
     service = _service()
     try:
         spec_dir = _find_spec_dir(service, spec_id, project)
-        metadata = service._load_metadata(spec_dir)
+        metadata = service.load_metadata(spec_dir)
         if metadata["status"] not in {"ready_for_approval", "under_review", "changes_requested"}:
             raise SpecFactoryError("Reject can only be applied to an active spec")
         updated = service.transition_spec(spec_id, metadata["project_id"], "rejected", actor=approver, note=note)

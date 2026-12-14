@@ -76,12 +76,15 @@ repository, so the scope was taken from the task description.
     always `within_budget`, `rejected_candidates` always `[]`, and
     `route models` reports `fallback_classes: []`. Either compute them or
     label them `not_evaluated` so `route explain` does not imply a check ran.
-12. **CLI reaches into private service API** (`service._load_metadata` in six
-    commands). Fix: expose a public `load_spec`/`get_metadata` on
-    `SpecFactoryService` and use it.
-13. **Duplicated payload construction** between inline and request paths of
-    `route decide` (two near-identical dicts). Fix: build a single request dict
-    and go through `_route_from_request`.
+12. **DONE** — `SpecFactoryService.load_metadata` is now public and the CLI
+    uses it. Original finding: **CLI reaches into private service API**
+    (`service._load_metadata` in six commands).
+13. **DONE** — the inline and request paths of `route decide` now share
+    `_decision_dict` and `_not_started_cost`. Going through `_route_from_request`
+    would have changed saved artifacts (it requires extra request keys and
+    records ledger-shaped costs), so the shared helpers were extracted
+    instead. Original finding: **Duplicated payload construction** between
+    inline and request paths of `route decide`.
 
 ## Suggested order
 

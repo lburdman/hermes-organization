@@ -183,3 +183,42 @@ def test_route_decide_project_with_request_missing_project_id_still_required(mon
     result = _invoke(["route", "decide", "--project", "hermes-organization", "--request", json.dumps(payload)], monkeypatch, tmp_path)
     assert result.exit_code == 2
     assert "project_id" in result.output
+
+
+_TAIL_KEYS = ["routing_status", "execution_status", "provider_called", "estimated_cost_usd", "actual_cost_usd", "request", "rejected_candidates", "budget_evaluation", "fallback_policy"]
+
+
+def _saved_run(output: str, tmp_path: Path) -> dict[str, dict]:
+    run_id = json.loads(output)["run_id"]
+    run_dir = next(tmp_path.rglob(run_id))
+    return {name: json.loads((run_dir / f"{name}.json").read_text(encoding="utf-8")) for name in ["request", "routing-decision", "costs"]}
+
+
+def test_route_decide_inline_artifact_contents(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke([*_INLINE, "--project", "hermes-organization", "--json"], monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    saved = _saved_run(result.output, tmp_path)
+    request, decision, cost = saved["request"], saved["routing-decision"], saved["costs"]
+    expected_request = {"workflow_id": "system_diagnostic", "task_type": "classification", "complexity": "low", "risk": "low", "budget_usd": "low", "project_id": "hermes-organization"}
+    assert request == expected_request
+    assert list(request) == list(expected_request)
+    assert list(decision)[-len(_TAIL_KEYS):] == _TAIL_KEYS
+    assert {k: decision[k] for k in _TAIL_KEYS} == {"routing_status": "decided", "execution_status": "not_started", "provider_called": False, "estimated_cost_usd": None, "actual_cost_usd": None, "request": expected_request, "rejected_candidates": [], "budget_evaluation": {"budget_usd": "low", "status": "within_budget"}, "fallback_policy": {"fallback_allowed": False}}
+    assert cost == {"estimated_cost_usd": None, "actual_cost_usd": None, "provider_called": False, "execution_status": "not_started", "budget_usd": "low"}
+    assert list(cost) == ["estimated_cost_usd", "actual_cost_usd", "provider_called", "execution_status", "budget_usd"]
+
+
+def test_route_decide_request_artifact_contents(monkeypatch, tmp_path: Path) -> None:
+    payload = {**_PAYLOAD, "fallback_allowed": True}
+    result = _invoke(["route", "decide", "--request", json.dumps(payload), "--json"], monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    saved = _saved_run(result.output, tmp_path)
+    request, decision, cost = saved["request"], saved["routing-decision"], saved["costs"]
+    assert request == payload
+    assert list(request) == list(payload)
+    assert list(decision)[-len(_TAIL_KEYS):] == _TAIL_KEYS
+    assert {k: decision[k] for k in _TAIL_KEYS} == {"routing_status": "decided", "execution_status": "not_started", "provider_called": False, "estimated_cost_usd": None, "actual_cost_usd": None, "request": payload, "rejected_candidates": [], "budget_evaluation": {"budget_usd": 0.25, "status": "within_budget"}, "fallback_policy": {"fallback_allowed": True}}
+    assert list(cost) == ["route", "prompt_tokens", "completion_tokens", "total_tokens", "unit_cost", "cost", "estimated_cost_usd", "actual_cost_usd", "provider_called", "execution_status"]
+    assert (cost["estimated_cost_usd"], cost["actual_cost_usd"], cost["provider_called"], cost["execution_status"]) == (None, None, False, "not_started")
+    assert (cost["prompt_tokens"], cost["completion_tokens"], cost["total_tokens"]) == (0, 0, 0)
+    assert cost["route"] == {k: decision[k] for k in cost["route"]}
