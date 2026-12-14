@@ -37,6 +37,28 @@ def test_cli_create_request_file(monkeypatch, tmp_path: Path) -> None:
     assert result.exit_code == 0
 
 
+def test_cli_spec_path_unknown_spec_exits_cleanly(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    result = runner.invoke(cli_module.app, ["spec", "path", "SPEC-does-not-exist"])
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
+    assert "Error:" in result.output
+    assert "Unknown spec: SPEC-does-not-exist" in result.output
+    show = runner.invoke(cli_module.app, ["spec", "show", "SPEC-does-not-exist"])
+    assert show.output == result.output
+
+
+def test_cli_spec_path_unknown_spec_with_project_exits_cleanly(monkeypatch, tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    monkeypatch.setattr(cli_module, "_service", lambda: service)
+    result = runner.invoke(cli_module.app, ["spec", "path", "SPEC-nope", "--project", "hermes-organization"])
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    assert "Error:" in result.output
+
+
 def test_cli_create_rejects_missing_request(monkeypatch, tmp_path: Path) -> None:
     service = _service(tmp_path)
     monkeypatch.setattr(cli_module, "_service", lambda: service)

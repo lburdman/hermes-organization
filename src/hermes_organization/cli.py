@@ -49,9 +49,18 @@ def _json(data: object) -> None:
 
 
 def _request_payload_from_file(path: Path) -> dict[str, object]:
-    raw = path.read_text(encoding="utf-8")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise typer.BadParameter(f"cannot read request file {path}: {exc}") from exc
     if path.suffix.lower() == ".json":
-        return json.loads(raw)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise typer.BadParameter(f"request file {path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise typer.BadParameter(f"request file {path} must contain an object")
+        return data
     try:
         import yaml
     except Exception as exc:  # pragma: no cover
@@ -83,6 +92,14 @@ def _load_run(run_id: str) -> RunArtifact:
         raise FileNotFoundError(f"Unknown run: {run_id}") from exc
 
 
+def _route_or_exit(workflow: str, task_type: str, complexity: str, risk: str, budget: str):
+    try:
+        return DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
+    except (ConfigurationError, RegistryError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+
+
 def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
     required = ["project_id", "workflow_id", "task_type", "complexity", "risk", "privacy", "context_size", "required_tools", "budget_usd", "fallback_allowed"]
     missing = [key for key in required if key not in payload]
@@ -93,7 +110,7 @@ def _route_from_request(payload: dict[str, object]) -> tuple[dict[str, object], 
     complexity = str(payload["complexity"])
     risk = str(payload["risk"])
     budget = str(payload["budget_usd"])
-    decision = DeterministicRouter().route(workflow, task_type, complexity, risk, budget)
+    decision = _route_or_exit(workflow, task_type, complexity, risk, budget)
     request = dict(payload)
     cost = CostLedger().record(decision, 0, 0)
     cost["estimated_cost_usd"] = None
@@ -171,7 +188,7 @@ def route_decide(
         if None in {workflow, task_type, complexity, risk, budget}:
             raise typer.BadParameter("either request file/request or inline arguments are required")
         request_obj = {"workflow_id": workflow, "task_type": task_type, "complexity": complexity, "risk": risk, "budget_usd": budget}
-        decision = DeterministicRouter().route(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
+        decision = _route_or_exit(workflow or "", task_type or "", complexity or "", risk or "", budget or "")
         decision_dict = {
             **decision.to_dict(),
             "routing_status": "decided",
@@ -489,7 +506,12 @@ def spec_reject(spec_id: str, approver: str = typer.Option(..., "--approver"), n
 @spec_app.command("path")
 def spec_path(spec_id: str, project: Optional[str] = typer.Option(None, "--project")) -> None:
     service = _service()
-    typer.echo(str(_find_spec_dir(service, spec_id, project).resolve()))
+    try:
+        spec_dir = _find_spec_dir(service, spec_id, project)
+    except (ConfigurationError, SpecFactoryError, FileNotFoundError) as exc:
+        _print_error(str(exc))
+        raise typer.Exit(code=1) from exc
+    typer.echo(str(spec_dir.resolve()))
 
 
 def _find_spec_dir(service: SpecFactoryService, spec_id: str, project: Optional[str]) -> Path:

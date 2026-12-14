@@ -11,14 +11,19 @@ repository, so the scope was taken from the task description.
 
 ## High value (errors and silent failures)
 
-1. **`route decide` with an unknown workflow ends in a traceback.**
+1. **DONE** — `route decide` (inline and `--request`/`--request-file`) now
+   prints `Error: ...` and exits 1 on `ConfigurationError`/`RegistryError`.
+   Original finding: **`route decide` with an unknown workflow ends in a traceback.**
    `DeterministicRouter.route` raises `ConfigurationError`, which `route_decide`
    does not catch (unlike `spec *`). Fix: catch `ConfigurationError` and
    `RegistryError`, call `_print_error`, exit 1.
-2. **`route decide --request-file` with malformed JSON ends in a traceback**
+2. **DONE** — a malformed, non-object, missing or unreadable request file now
+   fails with a `typer.BadParameter` naming the file path (exit 2). Original
+   finding: **`route decide --request-file` with malformed JSON ends in a traceback**
    (`json.JSONDecodeError` / missing file in `_request_payload_from_file`).
    Fix: convert to `typer.BadParameter` with the file path.
-3. **`spec path` does not handle unknown specs.** `_find_spec_dir` raises
+3. **DONE** — `spec path` uses the same handler as the other spec commands
+   (`Error: Unknown spec: <id>`, exit 1). Original finding: **`spec path` does not handle unknown specs.** `_find_spec_dir` raises
    `FileNotFoundError` outside any `try`, so users see a traceback while every
    other `spec` command prints `Error: Unknown spec`. Fix: same handler as the
    other commands.

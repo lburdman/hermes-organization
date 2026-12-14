@@ -79,3 +79,64 @@ def test_route_discovery_and_cost_summary_subprocess(tmp_path: Path) -> None:
     summary = _run_cli(["costs", "summary"], tmp_path)
     assert summary.returncode == 0, summary.stderr
     assert '"summary"' in summary.stdout
+
+
+def _flat(text: str) -> str:
+    # Rich wraps long lines and draws boxes around usage errors; drop that noise.
+    return "".join(ch for ch in text if ch.isalnum() or ch in "/._-:")
+
+
+def _invoke(args: list[str], monkeypatch, tmp_path: Path):
+    from typer.testing import CliRunner
+
+    from hermes_organization import cli as cli_module
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HERMES_ORG_ROOT", str(tmp_path))
+    return CliRunner().invoke(cli_module.app, args)
+
+
+def _assert_clean_failure(result, exit_codes: set[int]) -> None:
+    assert result.exit_code in exit_codes
+    assert "Traceback" not in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_route_decide_unknown_workflow_inline_exits_cleanly(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke(["route", "decide", "--workflow", "no_such_workflow", "--task-type", "classification", "--complexity", "low", "--risk", "low", "--budget", "low"], monkeypatch, tmp_path)
+    _assert_clean_failure(result, {1})
+    assert "Error:" in result.output
+    assert "no_such_workflow" in result.output
+
+
+def test_route_decide_unknown_workflow_request_exits_cleanly(monkeypatch, tmp_path: Path) -> None:
+    payload = {"project_id": "hermes-organization", "workflow_id": "no_such_workflow", "task_type": "classification", "complexity": "low", "risk": "low", "privacy": "internal", "context_size": "small", "required_tools": [], "budget_usd": 0.25, "fallback_allowed": False}
+    result = _invoke(["route", "decide", "--request", json.dumps(payload)], monkeypatch, tmp_path)
+    _assert_clean_failure(result, {1})
+    assert "Error:" in result.output
+    assert "no_such_workflow" in result.output
+
+
+def test_route_decide_malformed_json_request_file(monkeypatch, tmp_path: Path) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    result = _invoke(["route", "decide", "--request-file", str(bad)], monkeypatch, tmp_path)
+    _assert_clean_failure(result, {2})
+    assert _flat(str(bad)) in _flat(result.output)
+    assert "notvalidJSON" in _flat(result.output)
+
+
+def test_route_decide_missing_request_file(monkeypatch, tmp_path: Path) -> None:
+    missing = tmp_path / "missing.json"
+    result = _invoke(["route", "decide", "--request-file", str(missing)], monkeypatch, tmp_path)
+    _assert_clean_failure(result, {2})
+    assert _flat(str(missing)) in _flat(result.output)
+
+
+def test_route_decide_non_object_json_request_file(monkeypatch, tmp_path: Path) -> None:
+    listed = tmp_path / "list.json"
+    listed.write_text("[1, 2]", encoding="utf-8")
+    result = _invoke(["route", "decide", "--request-file", str(listed)], monkeypatch, tmp_path)
+    _assert_clean_failure(result, {2})
+    assert _flat(str(listed)) in _flat(result.output)
+    assert "mustcontainanobject" in _flat(result.output)
