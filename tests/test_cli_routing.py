@@ -167,6 +167,31 @@ def test_route_decide_json_output_unchanged(monkeypatch, tmp_path: Path) -> None
     assert data["provider_called"] is False
 
 
+def _root_line(output: str) -> str:
+    return next(line for line in output.splitlines() if line.startswith("Root: "))
+
+
+def test_route_decide_inline_text_prints_resolved_root(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke(_INLINE, monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    assert _root_line(result.output) == f"Root: {tmp_path.resolve()}"
+
+
+def test_route_decide_request_file_text_prints_resolved_root(monkeypatch, tmp_path: Path) -> None:
+    request_file = tmp_path / "request.json"
+    request_file.write_text(json.dumps(_PAYLOAD), encoding="utf-8")
+    result = _invoke(["route", "decide", "--request-file", str(request_file)], monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    assert _root_line(result.output) == f"Root: {tmp_path.resolve()}"
+
+
+def test_route_decide_json_has_no_root(monkeypatch, tmp_path: Path) -> None:
+    result = _invoke([*_INLINE, "--json"], monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    assert "Root" not in json.loads(result.output)
+    assert "Root:" not in result.output
+
+
 def test_route_decide_project_conflicts_with_request(monkeypatch, tmp_path: Path) -> None:
     result = _invoke(["route", "decide", "--project", "other", "--request", json.dumps(_PAYLOAD)], monkeypatch, tmp_path)
     assert result.exit_code == 2

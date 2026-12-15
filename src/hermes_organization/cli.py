@@ -212,6 +212,7 @@ def route_decide(
     if json_output:
         _json(output)
     else:
+        console.print(f"Root: {_root().resolve()}", soft_wrap=True)
         console.print(f"run_id: {run_id}")
         console.print(f"provider: {decision_dict['provider_id']}")
         console.print(f"model_class: {decision_dict['model_class']}")

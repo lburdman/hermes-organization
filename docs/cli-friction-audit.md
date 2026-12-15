@@ -63,9 +63,9 @@ repository, so the scope was taken from the task description.
    commands and resolved by scanning every project; `spec approve` for an id
    that exists in two projects silently takes the first match. Fix: error on
    ambiguity and tell the user to pass `--project`.
-10. **DONE (doctor only)** — `doctor` prints `Root: <path>` and states that
-    config is read from the packaged dirs. Printing the root in `route decide`
-    output is still open. Original finding: **`HERMES_ORG_ROOT` is honoured by `route`, `costs` and `spec` but not by
+10. **DONE** — `doctor` prints `Root: <path>` and states that
+    config is read from the packaged dirs; `route decide` text output now
+    prints the resolved root too (`--json` output is unchanged). Original finding: **`HERMES_ORG_ROOT` is honoured by `route`, `costs` and `spec` but not by
     `doctor`,** which always loads the packaged config. A user who sets the
     variable gets no hint which root was used. Fix: print the resolved root in
     `doctor` and in `route decide` output.
